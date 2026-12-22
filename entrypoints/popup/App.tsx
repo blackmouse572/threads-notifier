@@ -92,11 +92,13 @@ export default function App() {
         </section>
       </div>
       <footer className="border-t border-border pt-3 text-center text-xs text-muted">
-        Credit by Jaden Nguyen ·{' '}
-        <a href="https://ecbot.dev" target="_blank" rel="noreferrer" className="font-medium text-foreground underline-offset-2 hover:underline">
-          ecbot.dev
-        </a>{' '}
-        - an AI sales assistant that answers your shop's inbox
+        <p>Credit by Jaden Nguyen</p>
+        <p>
+          <a href="https://ecbot.dev" target="_blank" rel="noreferrer" className="font-medium text-foreground underline-offset-2 hover:underline">
+            ecbot.dev
+          </a>{' '}
+          - an AI sales assistant that answers your shop's inbox
+        </p>
       </footer>
     </main>
   );
