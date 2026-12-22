@@ -6,7 +6,7 @@ import DevTools from './DevTools';
 
 const INBOX = 'https://www.threads.com/messages';
 
-type Notify = { requests: boolean; hidden: boolean };
+type Notify = { requests: boolean; hidden: boolean; hiddenNames: boolean };
 type Stored = {
   me: string | null;
   stats: Record<string, number>;
@@ -25,7 +25,7 @@ const DEF: Stored = {
   me: null,
   stats: {},
   samples: [],
-  notify: { requests: true, hidden: true },
+  notify: { requests: true, hidden: true, hiddenNames: false },
   minutes: 5,
   requests: null,
   hidden: null,
@@ -300,6 +300,15 @@ function Settings({ s, setNotify, setMinutes }: { s: Stored; setNotify: (k: keyo
           <Row label="Tin chờ" detail="Người lạ nhắn lần đầu" on={s.notify.requests} set={(v) => setNotify('requests', v)} />
           <Separator className="mx-4 w-auto" />
           <Row label="Đã ẩn" detail="Threads tự ẩn, dễ bị sót" on={s.notify.hidden} set={(v) => setNotify('hidden', v)} />
+          <Separator className="mx-4 w-auto" />
+          {/* Tắt sẵn: mở Đã ẩn có thể xoá dấu "chưa xem" (cả trên điện thoại), chưa rõ người gửi có thấy "đã xem" không */}
+          <Row
+            label="Kèm tên và nội dung"
+            detail="Mở Đã ẩn ngầm để đọc. Dấu chưa xem của Đã ẩn sẽ mất"
+            on={s.notify.hiddenNames}
+            set={(v) => setNotify('hiddenNames', v)}
+            disabled={!s.notify.hidden}
+          />
         </Card>
       </section>
       <section className="flex flex-col gap-1.5">
@@ -339,10 +348,10 @@ function Settings({ s, setNotify, setMinutes }: { s: Stored; setNotify: (k: keyo
   );
 }
 
-function Row({ label, detail, on, set }: { label: string; detail: string; on: boolean; set: (v: boolean) => void }) {
+function Row({ label, detail, on, set, disabled }: { label: string; detail: string; on: boolean; set: (v: boolean) => void; disabled?: boolean }) {
   // Cả hàng (kể cả phần lề) là vùng bấm: lề nằm trên Switch.Content (thẻ label), không nằm trên Card
   return (
-    <Switch isSelected={on} onChange={set} className="w-full">
+    <Switch isSelected={on} onChange={set} isDisabled={disabled} className="w-full">
       <Switch.Content className="w-full justify-between px-4 py-3 transition-colors duration-150 hover:bg-default/40 data-[pressed=true]:bg-default/60">
         <span className="flex flex-col">
           <Label>{label}</Label>

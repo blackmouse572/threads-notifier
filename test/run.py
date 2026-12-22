@@ -2,23 +2,25 @@
 import sys,ssl,json,copy,time,threading,base64,hashlib,struct,http.server,tempfile
 from playwright.sync_api import sync_playwright
 from pathlib import Path
-from fixture import mailbox
+from fixture import mailbox,hidden
 sys.stdout.reconfigure(encoding="utf-8")  # Windows consoles
 BOX=mailbox()
-FAILED=[];cur={'b':BOX};mode={'html':False};socks=[]
+FAILED=[];cur={'b':BOX,'h':None};mode={'html':False};socks=[];hits={'h':0}  # h: danh sách trang Đã ẩn, None = trang không có dữ liệu
 class H(http.server.BaseHTTPRequestHandler):
     protocol_version='HTTP/1.1'
     def log_message(s,*a):pass
     def out(s,b,t):
         b=b.encode();s.send_response(200);s.send_header('content-type',t);s.send_header('content-length',str(len(b)));s.end_headers();s.wfile.write(b)
     def do_POST(s):
-        s.rfile.read(int(s.headers.get('content-length',0)));s.out(json.dumps(cur['b']),'text/javascript')
+        s.rfile.read(int(s.headers.get('content-length',0)));s.out(json.dumps((cur['h'] or {}) if 'f=hidden' in s.path else cur['b']),'text/javascript')
     def do_GET(s):
         if s.headers.get('upgrade'):
             k=base64.b64encode(hashlib.sha1((s.headers['sec-websocket-key']+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').encode()).digest()).decode()
             s.send_response(101)
             for a,b in(('upgrade','websocket'),('connection','Upgrade'),('sec-websocket-accept',k)):s.send_header(a,b)
             s.end_headers();s.wfile.flush();socks.append(s.connection);time.sleep(60);return
+        if s.path.startswith('/messages/hidden'):  # trang Đã ẩn: tự tải danh sách SPAM bằng XHR
+            hits['h']+=1;return s.out("<meta charset=utf-8><body>h<script>var x=new XMLHttpRequest();x.open('POST','/api/graphql?f=hidden');x.send('a')</script>",'text/html')
         emb='<script type="application/json">'+json.dumps({'require':[['x',{'__bbox':cur['b']}]]}).replace('<','\\u003c')+'</script>' if mode['html'] else ''
         js='' if mode['html'] else "var x=new XMLHttpRequest();x.open('POST','/api/graphql');x.send('a');"
         s.out(f"<meta charset=utf-8>{emb}<body>m<script>{js}var w=new WebSocket('wss://www.threads.com/ws');w.binaryType='arraybuffer'</script>",'text/html')
@@ -45,8 +47,17 @@ with sync_playwright() as p:
     x=p.chromium.launch_persistent_context(tempfile.mkdtemp(),headless=True,channel='chromium',ignore_https_errors=True,args=[f'--disable-extensions-except={e}',f'--load-extension={e}','--host-resolver-rules=MAP www.threads.com 127.0.0.1:8443','--ignore-certificate-errors','--no-proxy-server','--disable-features=NativeNotifications'])
     sw=x.service_workers[0] if x.service_workers else x.wait_for_event('serviceworker')
     time.sleep(1)
-    sw.evaluate("()=>{globalThis.L=[];const o=chrome.notifications.create.bind(chrome.notifications);chrome.notifications.create=(i,d)=>{L.push([i.slice(0,2),d.message]);return o(i,d)}}")
+    sw.evaluate("()=>{globalThis.L=[];const o=chrome.notifications.create.bind(chrome.notifications);chrome.notifications.create=(i,d)=>{L.push([i.slice(0,2),d.message,d.title,d.contextMessage||'']);return o(i,d)}}")
+    sw.evaluate("async()=>chrome.storage.local.set({peekWait:3000})")  # chờ trang Đã ẩn 3 giây thay vì 30
     L=lambda:(time.sleep(1.2),sw.evaluate('()=>{const r=L.map(x=>x[1]);L.length=0;return r}'))[1]
+    def W(t=15):  # chờ tab đọc Đã ẩn: tới khi có thông báo, rồi thêm 3 giây cho các thông báo sau. Trả về [title,message,context]
+        r=[];end=time.time()+t;get=lambda:sw.evaluate('()=>{const r=L.map(x=>[x[2],x[1],x[3]]);L.length=0;return r}')
+        while not r and time.time()<end:time.sleep(.5);r+=get()
+        time.sleep(3);return r+get()
+    HT=lambda:sw.evaluate("async()=>(await chrome.tabs.query({url:'https://www.threads.com/messages/hidden*'})).length")
+    CNT=lambda n:[['Threads',f'Có {n} tin nhắn mới bị Threads đưa vào Đã ẩn','']]
+    def up(k=1):  # số chưa xem ở Đã ẩn tăng k, rồi tải lại hộp thư
+        b=copy.deepcopy(cur['b']);b['data']['get_slide_mailbox_for_iris_subscription']['hidden_metadata']['unseen_badge_count']+=k;cur['b']=b;go()
     ok=lambda n,g,w:(g==w or FAILED.append(n),print('PASS' if g==w else 'FAIL',n,g if g!=w else ''))
     pg=x.new_page();er=[];pg.on('pageerror',lambda e:er.append(str(e)));go=lambda:pg.goto('https://www.threads.com/messages')
     go();ok('first load silent',L(),[])
@@ -56,20 +67,35 @@ with sync_playwright() as p:
     mode['html']=True;cur['b'],_=variant(2,'html-new');go();ok('inbox via embedded html silent',L(),[])
     _,m=variant(3,'ws tiếng Việt {"');wsend(b'\x0d\x01\x00\xff{'+json.dumps({'d':json.dumps({'data':{'as_micg_interface':m}})}).encode()+b'\x00');ok('inbox via websocket silent',L(),[])
     b=copy.deepcopy(cur['b']);b['data']['get_slide_mailbox_for_iris_subscription']['requests_metadata']['unseen_badge_count']+=1;cur['b']=b;go();ok('request badge',len(L()),1)
-    b=copy.deepcopy(cur['b']);b['data']['get_slide_mailbox_for_iris_subscription']['hidden_metadata']['unseen_badge_count']=2;cur['b']=b;go();time.sleep(1.2)
-    ok('hidden count',sw.evaluate("async()=>(await chrome.storage.local.get('hidden')).hidden"),2)
-    ok('hidden notifies',len(L()),1)
-    t=sw.evaluate("async()=>(await chrome.storage.local.get('today')).today");ok('today counts',[t['requests'],t['hidden']],[1,2])
-    sw.evaluate("async()=>chrome.storage.local.set({notify:{requests:false,hidden:false}})")
-    b=copy.deepcopy(cur['b']);mb=b['data']['get_slide_mailbox_for_iris_subscription'];mb['requests_metadata']['unseen_badge_count']+=2;mb['hidden_metadata']['unseen_badge_count']+=1;cur['b']=b;go();ok('switched off silent',L(),[])
-    sw.evaluate("async()=>chrome.storage.local.set({notify:{requests:true,hidden:true}})");go();ok('back on, no backlog',L(),[])
-    ok('icon badge counts alerts',sw.evaluate("async()=>(await chrome.storage.local.get('unreadBadge')).unreadBadge"),3)
+    # Mặc định chưa bật hiện tên: chỉ báo số, không mở tab Đã ẩn
+    cur['h']=hidden([(53,'Khách','tin',int(time.time()*1000))]);h0=hits['h'];up()
+    ok('names off by default: count only',W(),CNT(1));ok('names off opens no tab',hits['h'],h0)
+    sw.evaluate("async()=>chrome.storage.local.set({notify:{requests:true,hidden:true,hiddenNames:true}})")
+    now=int(time.time()*1000)
+    cur['h']=hidden([(50,'Lan Anh','Shop ơi còn áo size M không?',now-20000),(51,'Minh Tú','',now-10000),(52,'Người cũ','tin cũ',1700000000052)])
+    up(2)
+    ok('hidden shows sender and text',W(),[['Minh Tú','Đã gửi một nội dung không phải chữ','Đã ẩn'],['Lan Anh','Shop ơi còn áo size M không?','Đã ẩn']])
+    ok('hidden count (helper tab count ignored)',sw.evaluate("async()=>(await chrome.storage.local.get('hidden')).hidden"),3)
+    ok('helper tab opened once, closed',[hits['h']-h0,HT()],[1,0])
+    ok('no names or text stored',any(k in json.dumps(sw.evaluate("async()=>[await chrome.storage.local.get(null),await chrome.storage.session.get(null)]"),ensure_ascii=False) for k in('Lan Anh','Shop ơi')),False)
+    t=sw.evaluate("async()=>(await chrome.storage.local.get('today')).today");ok('today counts',[t['requests'],t['hidden']],[1,3])
+    sw.evaluate("async()=>chrome.storage.local.set({notify:{requests:false,hidden:false,hiddenNames:true}})")
+    b=copy.deepcopy(cur['b']);mb=b['data']['get_slide_mailbox_for_iris_subscription'];mb['requests_metadata']['unseen_badge_count']+=2;mb['hidden_metadata']['unseen_badge_count']+=1;cur['b']=b;h0=hits['h'];go();ok('switched off silent',L(),[]);ok('switched off opens no tab',hits['h'],h0)
+    sw.evaluate("async()=>chrome.storage.local.set({notify:{requests:true,hidden:true,hiddenNames:true}})");go();ok('back on, no backlog',L(),[])
+    ok('icon badge counts alerts',sw.evaluate("async()=>(await chrome.storage.local.get('unreadBadge')).unreadBadge"),4)
     d=sw.evaluate("async()=>{const s=await chrome.storage.local.get(null);return [s.stats,JSON.stringify(s.samples),s.unreadBadge]}");print(d[0],'badge',d[2],'samples',len(d[1]));ok('sample has no values','Vi' in d[1] or 'mid.' in d[1],False)
     eid=sw.url.split('/')[2];pp=x.new_page();pp.goto(f'chrome-extension://{eid}/popup.html');pp.set_viewport_size({'width':332,'height':300});time.sleep(.5);print(pp.inner_text('#st'));ok('page errors',er,[])
     pp.bring_to_front();time.sleep(.5)
     n=len(socks);b=copy.deepcopy(cur['b']);b['data']['get_slide_mailbox_for_iris_subscription']['hidden_metadata']['unseen_badge_count']+=1;cur['b']=b
-    sw.evaluate("async()=>{await chrome.storage.local.set({lastRefresh:0});chrome.alarms.create('now',{when:Date.now()+500})}");time.sleep(4)
-    ok('background refresh notifies hidden',L(),['Có 1 tin nhắn mới bị Threads đưa vào Đã ẩn']);print('reloaded',len(socks)>n)
+    sw.evaluate("async()=>{await chrome.storage.local.set({lastRefresh:0});chrome.alarms.create('now',{when:Date.now()+500})}");
+    # Trang Đã ẩn không có tin nào mới hơn lần báo trước: không báo lại tên, chỉ báo số
+    ok('background refresh, known chats: count only',W(),CNT(1));print('reloaded',len(socks)>n)
+    cur['h']=hidden([(50,'Lan Anh','Mình chuyển khoản rồi nhé',int(time.time()*1000)),(51,'Minh Tú','',now-10000)])
+    up();ok('new message in known chat',W(),[['Lan Anh','Mình chuyển khoản rồi nhé','Đã ẩn']])
+    cur['h']=None;t0=time.time();up();g=W();ok('hidden page empty: count-only fallback',g,CNT(1));ok('fallback within timeout',time.time()-t0<12,True)
+    ok('helper tab closed after fallback',HT(),0)
+    h0=hits['h'];up();up();ok('rise while in flight: one tab, summed count',[W(),hits['h']-h0,HT()],[CNT(2),1,0])
+    ok('today counts all hidden',sw.evaluate("async()=>(await chrome.storage.local.get('today')).today.hidden"),1+2+1+1+1+2)
     # Chu kỳ tải lại: 30 phút mà lần cuối cách 10 phút thì không tải; đổi về 5 phút thì tải (đọc lại mỗi nhịp, không cần khởi động lại)
     for mins,want in((30,False),(5,True)):
         n=len(socks);sw.evaluate(f"async()=>{{await chrome.storage.local.set({{minutes:{mins},lastRefresh:Date.now()-600000}});chrome.alarms.create('now',{{when:Date.now()+500}})}}");time.sleep(4)

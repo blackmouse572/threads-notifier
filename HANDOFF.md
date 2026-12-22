@@ -54,6 +54,20 @@ The first capture missed the socket because the page was not reloaded.
 - `entrypoints/hook.content.js` (page world, `document_start`): wraps XHR, fetch and WebSocket, and scans embedded JSON on load. It sends no requests.
   It bundles `parse.js` in. It uses `world: 'MAIN'`, not WXT's `injectScript`, which can run after the page's own scripts.
 - `entrypoints/bridge.content.js` (isolated world): passes data to the service worker; reloads the inbox tab when told to.
+- Hidden sender and text: when `hidden_metadata.unseen_badge_count` rises (and `notify.hidden` is on), `background.js` opens
+  `/messages/hidden` (only when `notify.hiddenNames` is on — popup "Kèm tên và nội dung", **off by default** because of the open question
+  below; when off, a rise shows the count-only notice) in a background tab (`active: false`, in the pinned watcher tab's window if there is one; the watcher tab is not touched).
+  The hook reads the list the page loads; 2 s after the last part arrives the tab is closed and one notification is shown per chat with a new
+  message: title = sender name, text = message (or "Đã gửi một nội dung không phải chữ"), context "Đã ẩn". Clicking opens `/messages/t/<thread_fbid>`.
+  - "New" rule: the chat is in folder `SPAM`, its last message is from someone else, and its `timestamp_ms` is later than both the newest
+    Hidden message already seen (`hiddenTs` in storage) and the previous unseen-count reading (`countsAt`) minus 1 minute for clock skew.
+    It goes by time, not by thread ID, so a known chat with a new message is reported, and old chats are not reported again. At most 5 per round.
+  - No usable data within `peekWait` ms (default 30000, storage key, not in the popup; the test sets 3000) → close the tab and show the old
+    count-only "Có N tin nhắn mới bị Threads đưa vào Đã ẩn". Same if the tab cannot be opened, or nothing in the list is new.
+  - One helper tab at a time: if the count rises again while it is open, only N grows. Its tab id / N / times (no names or text) are in
+    `chrome.storage.session` so the 1-minute alarm closes it if the service worker restarted mid-way. Closing it by hand ends the round.
+  - Unseen counts reported by the helper tab are ignored (opening the folder may reset them); its list still refreshes the Hidden total (`box.SPAM`).
+  - Names and text only go into the notification; nothing of them is stored. `parse.js` now also gives each message its thread's `folder`.
 - `entrypoints/background.js`: notifies when the Requests / Hidden unseen counts rise, counts folder totals, sets the badge, runs the 5-minute reload timer. All state is in `chrome.storage.local`.
 - Folder totals (`box` in storage, popup "Đang chờ trả lời"): unique thread IDs per folder from the lists the tab loads.
   Opening the folder's own page starts a fresh count (`visit` from the hook changes on reload or route change), so deleted chats drop out;
@@ -80,8 +94,12 @@ Inbox messages are still parsed (diagnostics, `me`), but never notified. Updatin
 
 ## Known gaps
 
-- Requests and Hidden: only "N new", without sender or text, because the inbox page only carries their unseen counts.
-  Hidden notifies when `hidden_metadata.unseen_badge_count` rises (`notify.hidden`, default on); clicking opens `/messages/hidden`.
+- Requests: only "N new", without sender or text, because the inbox page only carries the unseen count.
+  Hidden shows sender and text by opening the Hidden page in a helper tab (see How it works); tested only against the fake, not on threads.com.
+- **Open question, unverified:** opening the Hidden list in the helper tab probably clears Threads' unseen badge for that folder
+  (also on the owner's phone), and it is not known whether it marks the message "seen" for the sender. The owner will check with a second account.
+  If it does mark it seen, that is a reason to switch this off or go back to count-only.
+- Only the first page of the Hidden list is read; a new chat further down falls back to the count-only notice.
 - Folder totals only refresh when Requests / Hidden is opened in some Threads tab. Lists longer than one page count only what loaded.
   Opening those pages likely clears Threads' unseen badges (also on the phone), which matters for the planned rotating watcher.
 - `hook.content.js` sends a counter message per WebSocket frame, and each one writes to storage. Batch these if the socket is busy.
