@@ -138,6 +138,9 @@ export default defineBackground(() => {
       Object.assign(cd.meta, m.diag.meta);
       const pg = (cd.folders[m.page || '?'] ??= {});
       for (const [f, n] of Object.entries(m.diag.folders)) pg[f] = Math.max(pg[f] || 0, n);
+      // Chưa đọc ở Đã ẩn / Tin chờ, mỗi lần danh sách tải: giữ 10 lần gần nhất kèm giờ (chỉ số, không tên hay ID)
+      for (const f of ['SPAM', 'PENDING']) if (m.diag.folders[f])
+        cd.unread = [...(cd.unread || []), { at: new Date().toLocaleTimeString('sv'), page: m.page, f, total: m.diag.folders[f], unread: m.diag.unread?.[f] || 0 }].slice(-10);
     }
     await save({ me: s.me, requests: s.requests, hidden: s.hidden, countsAt: s.countsAt, countDiag: cd, box: s.box, today });
     if (fresh) await badge(s.unreadBadge + fresh);
