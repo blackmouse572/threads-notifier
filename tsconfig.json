@@ -1,4 +1,6 @@
 {
   "extends": "./.wxt/tsconfig.json",
-  "compilerOptions": { "jsx": "react-jsx", "allowJs": true }
+  "compilerOptions": { "jsx": "react-jsx", "allowJs": true },
+  // relay/ là dự án Wrangler riêng, có tsconfig riêng (kiểu của Workers)
+  "exclude": ["node_modules", ".output", "relay"]
 }

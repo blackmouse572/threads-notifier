@@ -1,0 +1,36 @@
+// Relay Web Push cho "Báo tin Threads". Cách deploy: xem README.md (chưa deploy lần nào).
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "threads-notifier-relay",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-17",
+  "workers_dev": true,
+  "preview_urls": false,
+
+  // Trang ghép điện thoại (PWA) và service worker của nó. Đường dẫn /p/* và /vapid không có file nên đi vào Worker.
+  "assets": {
+    "directory": "./public",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "none"
+  },
+
+  // Mỗi cặp máy tính – điện thoại là một Durable Object, tên = id ghép cặp.
+  "durable_objects": {
+    "bindings": [{ "name": "PAIRING", "class_name": "Pairing" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Pairing"] }],
+
+  // Quyền riêng tư: tắt hẳn log, trace và logpush. Relay không ghi log (không có console.* trong mã),
+  // và cũng không để Cloudflare lưu log lượt gọi (URL, header) hay trace (địa chỉ push của điện thoại).
+  "observability": {
+    "enabled": false,
+    "logs": { "enabled": false, "invocation_logs": false, "persist": false },
+    "traces": { "enabled": false, "persist": false }
+  },
+  "logpush": false,
+
+  // VAPID_SUBJECT: địa chỉ liên hệ gửi cho dịch vụ push (mailto: hoặc https:). Không phải bí mật.
+  // VAPID_PUBLIC / VAPID_PRIVATE là secret: đặt bằng `wrangler secret put`, xem README.md. Khi chạy local: relay/.dev.vars (không commit).
+  "vars": { "VAPID_SUBJECT": "mailto:CHANGE-ME@example.com" },
+  "secrets": { "required": ["VAPID_PUBLIC", "VAPID_PRIVATE"] }
+}

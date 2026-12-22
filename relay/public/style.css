@@ -1,0 +1,56 @@
+/* Cùng kiểu với popup của extension (HeroUI v3, font Wix Madefor). Font đóng gói kèm trang, không tải từ mạng. */
+@font-face { font-family: "Wix Madefor Text"; font-weight: 400 800; font-display: swap; src: url(/fonts/wix-madefor-text-vietnamese-wght-normal.woff2) format("woff2-variations");
+  unicode-range: U+0102-0103,U+0110-0111,U+0128-0129,U+0168-0169,U+01A0-01A1,U+01AF-01B0,U+0300-0301,U+0303-0304,U+0308-0309,U+0323,U+0329,U+1EA0-1EF9,U+20AB; }
+@font-face { font-family: "Wix Madefor Text"; font-weight: 400 800; font-display: swap; src: url(/fonts/wix-madefor-text-latin-ext-wght-normal.woff2) format("woff2-variations");
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+@font-face { font-family: "Wix Madefor Text"; font-weight: 400 800; font-display: swap; src: url(/fonts/wix-madefor-text-latin-wght-normal.woff2) format("woff2-variations");
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: "Wix Madefor Display"; font-weight: 400 800; font-display: swap; src: url(/fonts/wix-madefor-display-vietnamese-wght-normal.woff2) format("woff2-variations");
+  unicode-range: U+0102-0103,U+0110-0111,U+0128-0129,U+0168-0169,U+01A0-01A1,U+01AF-01B0,U+0300-0301,U+0303-0304,U+0308-0309,U+0323,U+0329,U+1EA0-1EF9,U+20AB; }
+@font-face { font-family: "Wix Madefor Display"; font-weight: 400 800; font-display: swap; src: url(/fonts/wix-madefor-display-latin-ext-wght-normal.woff2) format("woff2-variations");
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+@font-face { font-family: "Wix Madefor Display"; font-weight: 400 800; font-display: swap; src: url(/fonts/wix-madefor-display-latin-wght-normal.woff2) format("woff2-variations");
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+
+:root {
+  color-scheme: light dark;
+  --bg: oklch(97.02% 0 0); --fg: oklch(21% .006 286); --muted: oklch(55.17% .0138 285.94);
+  --surface: #fff; --border: oklch(90% .004 286.32); --default: oklch(94% .001 286.375);
+  --accent: oklch(62.04% .195 253.83); --accent-fg: #fff;
+  --success-soft: color-mix(in oklab, oklch(73.29% .1935 150.81) 15%, transparent); --success-fg: oklch(45% .13 150);
+  --warning-soft: color-mix(in oklab, oklch(78.19% .1605 75.33) 15%, transparent); --warning-fg: oklch(50% .12 70);
+  --danger: oklch(59.4% .1967 24.63);
+  --shadow: 0 0 0 1px #0000000a, 0 1px 2px 0 #0000000a;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: oklch(12% .005 285.823); --fg: oklch(98% 0 0); --muted: oklch(70.5% .015 286.067); --surface: oklch(21.03% .0059 285.89);
+    --border: oklch(28% .006 286.033); --default: oklch(27.4% .006 286.033); --success-fg: oklch(80% .15 150); --warning-fg: oklch(85% .13 75); --danger: oklch(65.32% .2328 25.74);
+    --shadow: 0 0 0 1px #ffffff10; }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--fg); }
+body { font: 15px/1.45 "Wix Madefor Text", ui-sans-serif, system-ui, sans-serif; -webkit-font-smoothing: antialiased;
+  min-height: 100dvh; padding: max(20px, env(safe-area-inset-top)) 16px max(20px, env(safe-area-inset-bottom)); }
+main { max-width: 420px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+header { display: flex; align-items: center; gap: 10px; }
+header img { width: 32px; height: 32px; border-radius: 9px; }
+h1 { margin: 0; font: 600 17px/1.2 "Wix Madefor Display", ui-sans-serif, system-ui, sans-serif; }
+.card { background: var(--surface); border-radius: 18px; box-shadow: var(--shadow); padding: 22px 18px; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; }
+.badge { width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; margin-bottom: 6px; font-size: 22px; background: var(--default); }
+.badge.ok { background: var(--success-soft); color: var(--success-fg); }
+.badge.warn { background: var(--warning-soft); color: var(--warning-fg); }
+.badge svg { width: 22px; height: 22px; }
+h2 { margin: 0; font: 600 16px/1.3 "Wix Madefor Display", ui-sans-serif, system-ui, sans-serif; }
+p { margin: 0; color: var(--muted); font-size: 14px; text-wrap: balance; }
+ol { margin: 6px 0 0; padding: 0; list-style: none; counter-reset: s; text-align: left; width: 100%; display: flex; flex-direction: column; gap: 10px; }
+ol li { counter-increment: s; display: flex; gap: 10px; align-items: flex-start; font-size: 14px; }
+ol li::before { content: counter(s); flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--default); display: grid; place-items: center; font-size: 12px; font-weight: 600; }
+ol li svg { width: 16px; height: 16px; vertical-align: -3px; }
+button { font: inherit; font-weight: 500; border: 0; border-radius: 12px; padding: 11px 16px; width: 100%; margin-top: 12px; cursor: pointer;
+  background: var(--accent); color: var(--accent-fg); transition: transform .15s, opacity .15s; }
+button:active { transform: scale(.97); }
+button:disabled { opacity: .6; }
+button.ghost { background: transparent; color: var(--muted); margin-top: 0; width: auto; font-size: 13px; padding: 8px 12px; }
+.err { color: var(--danger); font-size: 13px; }
+footer { text-align: center; font-size: 12px; color: var(--muted); }
+[hidden] { display: none !important; }
