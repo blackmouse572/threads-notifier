@@ -1,0 +1,15 @@
+@import "tailwindcss";
+@import "@heroui/styles";
+/* Font đóng gói kèm extension (không tải từ mạng). Mỗi bộ có đủ chữ tiếng Việt. */
+@import "@fontsource-variable/wix-madefor-text";
+@import "@fontsource-variable/wix-madefor-display";
+@import "./motion.css";
+
+@theme {
+  /* Chữ thường: HeroUI và Tailwind lấy từ --font-sans */
+  --font-sans: "Wix Madefor Text Variable", ui-sans-serif, system-ui, sans-serif;
+  /* Tiêu đề: class font-display */
+  --font-display: "Wix Madefor Display Variable", ui-sans-serif, system-ui, sans-serif;
+}
+
+body { margin: 0; width: 320px; }

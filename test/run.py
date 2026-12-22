@@ -1,0 +1,74 @@
+"""End-to-end test: loads the extension in Chromium against a local fake of www.threads.com (never contacts Threads)."""
+import sys,ssl,json,copy,time,threading,base64,hashlib,struct,http.server,tempfile
+from playwright.sync_api import sync_playwright
+from pathlib import Path
+from fixture import mailbox
+sys.stdout.reconfigure(encoding="utf-8")  # Windows consoles
+BOX=mailbox()
+FAILED=[];cur={'b':BOX};mode={'html':False};socks=[]
+class H(http.server.BaseHTTPRequestHandler):
+    protocol_version='HTTP/1.1'
+    def log_message(s,*a):pass
+    def out(s,b,t):
+        b=b.encode();s.send_response(200);s.send_header('content-type',t);s.send_header('content-length',str(len(b)));s.end_headers();s.wfile.write(b)
+    def do_POST(s):
+        s.rfile.read(int(s.headers.get('content-length',0)));s.out(json.dumps(cur['b']),'text/javascript')
+    def do_GET(s):
+        if s.headers.get('upgrade'):
+            k=base64.b64encode(hashlib.sha1((s.headers['sec-websocket-key']+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').encode()).digest()).decode()
+            s.send_response(101)
+            for a,b in(('upgrade','websocket'),('connection','Upgrade'),('sec-websocket-accept',k)):s.send_header(a,b)
+            s.end_headers();s.wfile.flush();socks.append(s.connection);time.sleep(60);return
+        emb='<script type="application/json">'+json.dumps({'require':[['x',{'__bbox':cur['b']}]]}).replace('<','\\u003c')+'</script>' if mode['html'] else ''
+        js='' if mode['html'] else "var x=new XMLHttpRequest();x.open('POST','/api/graphql');x.send('a');"
+        s.out(f"<meta charset=utf-8>{emb}<body>m<script>{js}var w=new WebSocket('wss://www.threads.com/ws');w.binaryType='arraybuffer'</script>",'text/html')
+def cert():
+    import datetime
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes,serialization as S
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    k=rsa.generate_private_key(65537,2048);n=x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME,'www.threads.com')]);t=datetime.datetime.now(datetime.timezone.utc);d=datetime.timedelta(days=2)
+    c=x509.CertificateBuilder().subject_name(n).issuer_name(n).public_key(k.public_key()).serial_number(1).not_valid_before(t-d).not_valid_after(t+d).sign(k,hashes.SHA256())
+    f=Path(tempfile.mkdtemp())/'test.pem';f.write_bytes(k.private_bytes(S.Encoding.PEM,S.PrivateFormat.PKCS8,S.NoEncryption())+c.public_bytes(S.Encoding.PEM));return f
+srv=http.server.ThreadingHTTPServer(('127.0.0.1',8443),H);c=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);c.load_cert_chain(cert());srv.socket=c.wrap_socket(srv.socket,server_side=True)
+threading.Thread(target=srv.serve_forever,daemon=True).start()
+def wsend(b):
+    h=b'\x82'+(bytes([len(b)]) if len(b)<126 else b'\x7e'+struct.pack('>H',len(b)));socks[-1].sendall(h+b)
+def variant(i,text,mine=False,unread=True,dt=5000):
+    b=copy.deepcopy(cur['b']);mb=b['data']['get_slide_mailbox_for_iris_subscription'];n=mb['threads_by_folder']['edges'][i]['node']
+    n['as_micg_interface']['is_unread']=unread;m=n['messages']['edges'][0]['node']['as_micg_interface']
+    m.update(message_id='mid.'+text,timestamp_ms=str(int(time.time()*1000)+dt))
+    other=[p for p in n['as_micg_interface']['participant_fbids'] if p!=mb['id']][0]
+    m['sender_fbid']=mb['id'] if mine else other;m['content']={'__typename':'THMessageTextContent','text_body':text};return b,m
+with sync_playwright() as p:
+    import os;e=os.environ.get('EXT_DIR') or str(Path(__file__).resolve().parent.parent/'.output'/'chrome-mv3')  # chạy 'pnpm build' trước
+    x=p.chromium.launch_persistent_context(tempfile.mkdtemp(),headless=True,channel='chromium',ignore_https_errors=True,args=[f'--disable-extensions-except={e}',f'--load-extension={e}','--host-resolver-rules=MAP www.threads.com 127.0.0.1:8443','--ignore-certificate-errors','--no-proxy-server','--disable-features=NativeNotifications'])
+    sw=x.service_workers[0] if x.service_workers else x.wait_for_event('serviceworker')
+    time.sleep(1)
+    sw.evaluate("()=>{globalThis.L=[];const o=chrome.notifications.create.bind(chrome.notifications);chrome.notifications.create=(i,d)=>{L.push([i.slice(0,2),d.message]);return o(i,d)}}")
+    L=lambda:(time.sleep(1.2),sw.evaluate('()=>{const r=L.map(x=>x[1]);L.length=0;return r}'))[1]
+    ok=lambda n,g,w:(g==w or FAILED.append(n),print('PASS' if g==w else 'FAIL',n,g if g!=w else ''))
+    pg=x.new_page();er=[];pg.on('pageerror',lambda e:er.append(str(e)));go=lambda:pg.goto('https://www.threads.com/messages')
+    go();ok('first load silent',L(),[])
+    ok('viewer known',sw.evaluate("async()=>!!(await chrome.storage.local.get('me')).me"),True)
+    # Hộp thư không còn được báo: app Threads đã tự báo
+    cur['b'],_=variant(0,'xhr-new');go();ok('inbox message silent',L(),[])
+    mode['html']=True;cur['b'],_=variant(2,'html-new');go();ok('inbox via embedded html silent',L(),[])
+    _,m=variant(3,'ws tiếng Việt {"');wsend(b'\x0d\x01\x00\xff{'+json.dumps({'d':json.dumps({'data':{'as_micg_interface':m}})}).encode()+b'\x00');ok('inbox via websocket silent',L(),[])
+    b=copy.deepcopy(cur['b']);b['data']['get_slide_mailbox_for_iris_subscription']['requests_metadata']['unseen_badge_count']+=1;cur['b']=b;go();ok('request badge',len(L()),1)
+    b=copy.deepcopy(cur['b']);b['data']['get_slide_mailbox_for_iris_subscription']['hidden_metadata']['unseen_badge_count']=2;cur['b']=b;go();time.sleep(1.2)
+    ok('hidden count',sw.evaluate("async()=>(await chrome.storage.local.get('hidden')).hidden"),2)
+    ok('hidden notifies',len(L()),1)
+    t=sw.evaluate("async()=>(await chrome.storage.local.get('today')).today");ok('today counts',[t['requests'],t['hidden']],[1,2])
+    sw.evaluate("async()=>chrome.storage.local.set({notify:{requests:false,hidden:false}})")
+    b=copy.deepcopy(cur['b']);mb=b['data']['get_slide_mailbox_for_iris_subscription'];mb['requests_metadata']['unseen_badge_count']+=2;mb['hidden_metadata']['unseen_badge_count']+=1;cur['b']=b;go();ok('switched off silent',L(),[])
+    sw.evaluate("async()=>chrome.storage.local.set({notify:{requests:true,hidden:true}})");go();ok('back on, no backlog',L(),[])
+    ok('icon badge counts alerts',sw.evaluate("async()=>(await chrome.storage.local.get('unreadBadge')).unreadBadge"),3)
+    d=sw.evaluate("async()=>{const s=await chrome.storage.local.get(null);return [s.stats,JSON.stringify(s.samples),s.unreadBadge]}");print(d[0],'badge',d[2],'samples',len(d[1]));ok('sample has no values','Vi' in d[1] or 'mid.' in d[1],False)
+    eid=sw.url.split('/')[2];pp=x.new_page();pp.goto(f'chrome-extension://{eid}/popup.html');pp.set_viewport_size({'width':332,'height':300});time.sleep(.5);print(pp.inner_text('#st'));ok('page errors',er,[])
+    pp.bring_to_front();time.sleep(.5)
+    n=len(socks);b=copy.deepcopy(cur['b']);b['data']['get_slide_mailbox_for_iris_subscription']['hidden_metadata']['unseen_badge_count']+=1;cur['b']=b
+    sw.evaluate("async()=>{await chrome.storage.local.set({lastRefresh:0});chrome.alarms.create('now',{when:Date.now()+500})}");time.sleep(4)
+    ok('background refresh notifies hidden',L(),['Có 1 tin nhắn mới bị Threads đưa vào Đã ẩn']);print('reloaded',len(socks)>n)
+    x.close()
+sys.exit(1 if FAILED else 0)

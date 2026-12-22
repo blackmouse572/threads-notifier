@@ -1,0 +1,245 @@
+/* Chuyển động lấy nguyên từ transitions.dev (.claude/skills/transitions-dev).
+   Đặt trong @layer components để class Tailwind (grid, flex…) vẫn thắng `display: block` của snippet. */
+
+:root {
+  /* 08 Page side-by-side */
+  --page-slide-dur: 250ms;
+  --page-fade-dur: 250ms;
+  --page-slide-distance: 8px;
+  --page-blur: 3px;
+  --page-stagger: 0ms;
+  --page-exit-enabled: 1;
+  --page-slide-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --page-fade-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  /* 09 Icon swap */
+  --icon-swap-dur: 250ms;
+  --icon-swap-blur: 2px;
+  --icon-swap-start-scale: 0.25;
+  --icon-swap-ease: ease-in-out;
+  /* 04 Text states swap */
+  --text-swap-dur: 150ms;
+  --text-swap-translate-y: 4px;
+  --text-swap-blur: 2px;
+  --text-swap-ease: ease-in-out;
+  /* 18 Texts reveal */
+  --stagger-dur: 500ms;
+  --stagger-distance: 12px;
+  --stagger-stagger: 40ms;
+  --stagger-blur: 3px;
+  --stagger-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  /* 15 Shimmer text: dải sáng màu xanh chạy qua "Đang canh tin" để thấy extension đang làm việc.
+     Màu lấy từ token HeroUI nên tự theo sáng/tối. */
+  --shimmer-dur: 2000ms;
+  --shimmer-base: var(--foreground);
+  --shimmer-highlight: var(--success);
+  --shimmer-band: 400%;
+  --shimmer-ease: linear;
+  /* 36 Number subtle change: số Chưa xem (Tin chờ / Đã ẩn) */
+  --subtle-dur: 455ms;
+  --subtle-distance: 0.14em;
+  --subtle-blur: 0.042em;
+  --subtle-ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@layer components {
+  /* 08 Page side-by-side: Trang chính (1) ↔ Cài đặt (2) */
+  .t-page-slide {
+    position: relative;
+  }
+  .t-page-slide .t-page[data-page-id="1"] {
+    --t-page-from-x: calc(var(--page-slide-distance) * -1);
+  }
+  .t-page-slide .t-page[data-page-id="2"] {
+    --t-page-from-x: var(--page-slide-distance);
+  }
+  .t-page-slide .t-page {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    pointer-events: none;
+    transform: translateX(calc(var(--t-page-from-x, 0px) * var(--page-exit-enabled)));
+    filter: blur(calc(var(--page-blur) * var(--page-exit-enabled)));
+    transition:
+      opacity   var(--page-fade-dur)  var(--page-fade-ease),
+      transform var(--page-slide-dur) var(--page-slide-ease),
+      filter    var(--page-slide-dur) var(--page-slide-ease);
+    will-change: opacity, transform, filter;
+  }
+  .t-page-slide[data-page="1"] .t-page[data-page-id="1"],
+  .t-page-slide[data-page="2"] .t-page[data-page-id="2"] {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateX(0);
+    filter: blur(0);
+    transition-delay: var(--page-stagger);
+  }
+  /* Popup tự co giãn theo nội dung, nên trang đang hiện giữ chỗ (relative) và quyết định chiều cao.
+     Trang vừa rời đi nằm đè lên, bị cắt theo khung để popup không bị kéo dài trong lúc nó mờ đi. */
+  .t-page-slide[data-page="1"] .t-page[data-page-id="1"],
+  .t-page-slide[data-page="2"] .t-page[data-page-id="2"] {
+    position: relative;
+  }
+  .t-page-slide .t-page[inert] {
+    overflow: hidden;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .t-page-slide .t-page { transition: none !important; }
+  }
+
+  /* 09 Icon swap: ⚙ ↔ ✕ trên nút góc phải */
+  .t-icon-swap {
+    position: relative;
+    display: inline-grid;
+  }
+  .t-icon-swap .t-icon {
+    grid-area: 1 / 1;
+    transition:
+      opacity   var(--icon-swap-dur) var(--icon-swap-ease),
+      filter    var(--icon-swap-dur) var(--icon-swap-ease),
+      transform var(--icon-swap-dur) var(--icon-swap-ease);
+    /* No will-change: it would freeze each icon's raster at its 0.25 start
+       scale, so a large icon scales up blurry and pixelated. */
+  }
+  .t-icon-swap[data-state="a"] .t-icon[data-icon="a"],
+  .t-icon-swap[data-state="b"] .t-icon[data-icon="b"] {
+    opacity: 1;
+    filter: blur(0);
+    transform: scale(1);
+  }
+  .t-icon-swap[data-state="a"] .t-icon[data-icon="b"],
+  .t-icon-swap[data-state="b"] .t-icon[data-icon="a"] {
+    opacity: 0;
+    filter: blur(var(--icon-swap-blur));
+    transform: scale(var(--icon-swap-start-scale));
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .t-icon-swap .t-icon { transition: none !important; }
+  }
+
+  /* 04 Text states swap: tiêu đề và chữ trên nút */
+  .t-text-swap {
+    display: inline-block;
+    transform: translateY(0);
+    filter: blur(0);
+    opacity: 1;
+    transition:
+      transform var(--text-swap-dur) var(--text-swap-ease),
+      filter    var(--text-swap-dur) var(--text-swap-ease),
+      opacity   var(--text-swap-dur) var(--text-swap-ease);
+    will-change: transform, filter, opacity;
+  }
+  .t-text-swap.is-exit {
+    transform: translateY(calc(var(--text-swap-translate-y) * -1));
+    filter: blur(var(--text-swap-blur));
+    opacity: 0;
+  }
+  .t-text-swap.is-enter-start {
+    transform: translateY(var(--text-swap-translate-y));
+    filter: blur(var(--text-swap-blur));
+    opacity: 0;
+    transition: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .t-text-swap { transition: none !important; }
+  }
+
+  /* 18 Texts reveal: thẻ trạng thái hiện dần khi mở popup */
+  .t-stagger-line {
+    display: block;
+    opacity: 0;
+    transform: translateY(var(--stagger-distance));
+    filter: blur(var(--stagger-blur));
+    transition:
+      opacity   var(--stagger-dur) var(--stagger-ease),
+      transform var(--stagger-dur) var(--stagger-ease),
+      filter    var(--stagger-dur) var(--stagger-ease);
+    will-change: transform, opacity, filter;
+  }
+  .t-stagger-line--2 { transition-delay: var(--stagger-stagger); }
+  .t-stagger-line--3 { transition-delay: calc(var(--stagger-stagger) * 2); }
+  .t-stagger-line--4 { transition-delay: calc(var(--stagger-stagger) * 3); }
+
+  .t-stagger.is-shown .t-stagger-line {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .t-stagger-line { transition: none !important; }
+  }
+
+  /* 15 Shimmer text */
+  .t-shimmer {
+    position: relative;
+    display: inline-block;
+    color: var(--shimmer-base);
+  }
+  .t-shimmer::before {
+    content: attr(data-text);
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background-image: linear-gradient(
+      90deg,
+      transparent          0%,
+      transparent         40%,
+      var(--shimmer-highlight) 50%,
+      transparent         60%,
+      transparent        100%
+    );
+    background-size: var(--shimmer-band) 100%;
+    background-repeat: no-repeat;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+    animation: t-shimmer var(--shimmer-dur) var(--shimmer-ease) infinite;
+  }
+  @keyframes t-shimmer {
+    0%   { background-position: 100% 0; }
+    100% { background-position: 0% 0; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .t-shimmer::before { animation: none !important; }
+  }
+
+  /* 36 Number subtle change */
+  .t-subtle-number {
+    display: inline-flex;
+    align-items: baseline;
+    font-variant-numeric: tabular-nums;
+  }
+  .t-subtle-slot { position: relative; display: inline-block; }
+  .t-subtle-new { display: inline-block; }
+  .t-subtle-old { position: absolute; inset: 0; text-align: center; pointer-events: none; }
+  .t-subtle-number.is-animating .t-subtle-new {
+    animation: t-subtle-in var(--subtle-dur) var(--subtle-ease) both;
+  }
+  .t-subtle-number.is-animating .t-subtle-old {
+    animation: t-subtle-out var(--subtle-dur) var(--subtle-ease) both;
+  }
+  @keyframes t-subtle-in {
+    from {
+      transform: translateY(calc(var(--subtle-distance) * var(--subtle-dir, 1)));
+      opacity: 0;
+      filter: blur(var(--subtle-blur));
+    }
+  }
+  @keyframes t-subtle-out {
+    to {
+      transform: translateY(calc(var(--subtle-distance) * var(--subtle-dir, 1) * -1));
+      opacity: 0;
+      filter: blur(var(--subtle-blur));
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .t-subtle-number .t-subtle-new { animation: none !important; }
+    .t-subtle-number .t-subtle-old { display: none; }
+  }
+}

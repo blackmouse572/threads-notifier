@@ -1,0 +1,40 @@
+{
+  "skills": {
+    "heroui-react": {
+      "commit": "a087f9725a2df641fbbe38ee9e7a25800c8b8aee",
+      "computedHash": "92d0ba29cb5e866f9174f780a452d874ed8ec890c594772664ba38ce1e61c505",
+      "skillPath": "skills/heroui-react/SKILL.md",
+      "source": "heroui-inc/heroui",
+      "sourceType": "github"
+    },
+    "heroui-theming": {
+      "commit": "a087f9725a2df641fbbe38ee9e7a25800c8b8aee",
+      "computedHash": "21366e2a4c287d5f6e9991238d43c85cb18987fc649528fbbe60144f1579ea48",
+      "skillPath": "skills/heroui-theming/SKILL.md",
+      "source": "heroui-inc/heroui",
+      "sourceType": "github"
+    },
+    "transitions-dev": {
+      "commit": "c9e195088f3d7018d29f859e0e6d1d7d8634355a",
+      "computedHash": "e305ce269cd8463d75195dcb15cb5c82258f6d462284213fd1a213532b24eb2d",
+      "skillPath": "skills/transitions-dev/SKILL.md",
+      "source": "Jakubantalik/transitions.dev",
+      "sourceType": "github"
+    },
+    "transitions-ds": {
+      "commit": "c9e195088f3d7018d29f859e0e6d1d7d8634355a",
+      "computedHash": "3601981155492f62eb9fe9aa56a5591b8c18bba02850ab2f209683dfb1bf8d80",
+      "skillPath": "skills/transitions-ds/SKILL.md",
+      "source": "Jakubantalik/transitions.dev",
+      "sourceType": "github"
+    },
+    "transitions-polish": {
+      "commit": "c9e195088f3d7018d29f859e0e6d1d7d8634355a",
+      "computedHash": "37a0842bfb0d9778b9a01fdd83947749476a9549addc60b31c9b8bfe2b2d9aae",
+      "skillPath": "skills/transitions-polish/SKILL.md",
+      "source": "Jakubantalik/transitions.dev",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}

@@ -1,0 +1,10 @@
+*.har
+*.mp4
+__pycache__/
+.venv/
+node_modules/
+.output/
+.wxt/
+.env*
+.claude/settings.local.json
+test/__pycache__/
