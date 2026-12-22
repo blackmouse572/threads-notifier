@@ -57,6 +57,64 @@ class T(http.server.BaseHTTPRequestHandler):
         if m=='sendMessage':return s.send(200,{'ok':True,'result':{'message_id':len(TG['calls'])}})
         s.send(404,{'ok':False,'error_code':404,'description':'Not Found'})
 tsrv=http.server.ThreadingHTTPServer(('127.0.0.1',8444),T);threading.Thread(target=tsrv.serve_forever,daemon=True).start()
+# Relay giả (http://127.0.0.1:8445), cùng API với relay/src/index.ts; extension trỏ vào qua storage relayApi.
+# Điện thoại giả có cặp khoá thật: mọi tin đẩy được giải mã ở đây (RFC 8291) để kiểm tra nội dung, relay giả chỉ thấy bản mã.
+# RL['fail']: None, 'down' (ngắt kết nối), 'slow' (quá 10 giây), '410' (điện thoại đã gỡ). RL['down']: lần beat cuối trước khi ngừng, trả một lần.
+import os
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from cryptography.hazmat.primitives.hashes import SHA256
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat
+b64u=lambda b:base64.urlsafe_b64encode(b).rstrip(b'=').decode();unb64u=lambda t:base64.urlsafe_b64decode(t+'='*(-len(t)%4))
+PHONE=ec.generate_private_key(ec.SECP256R1());UA=PHONE.public_key().public_bytes(Encoding.X962,PublicFormat.UncompressedPoint);AUTH=os.urandom(16)
+def decrypt(body):
+    salt,idlen=body[:16],body[20];asp,ct=body[21:21+idlen],body[21+idlen:]
+    shared=PHONE.exchange(ec.ECDH(),ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(),asp))
+    ikm=HKDF(SHA256(),32,AUTH,b'WebPush: info\0'+UA+asp).derive(shared)
+    cek=HKDF(SHA256(),16,salt,b'Content-Encoding: aes128gcm\0').derive(ikm);nonce=HKDF(SHA256(),12,salt,b'Content-Encoding: nonce\0').derive(ikm)
+    pt=AESGCM(cek).decrypt(nonce,ct,None);assert pt[-1]==2;return json.loads(pt[:-1])
+RL={'pairs':{},'calls':[],'pushes':[],'raw':[],'beats':[],'fail':None,'down':None}
+class R(http.server.BaseHTTPRequestHandler):
+    protocol_version='HTTP/1.1'
+    def log_message(s,*a):pass
+    def send(s,code,o=None):
+        b=json.dumps(o).encode() if o is not None else b''
+        try:
+            s.send_response(code)
+            for k,v in(('access-control-allow-origin','*'),('access-control-allow-headers','authorization, content-type'),('access-control-allow-methods','GET, POST, PUT, DELETE'),('content-type','application/json'),('content-length',str(len(b)))):s.send_header(k,v)
+            s.end_headers();s.wfile.write(b)
+        except OSError:pass
+    def do_OPTIONS(s):s.send(204)
+    def handle_one(s):
+        n=int(s.headers.get('content-length',0));body=s.rfile.read(n) if n else b''
+        parts=s.path.split('/');pid=parts[2] if len(parts)>2 else '';sub=parts[3] if len(parts)>3 else ''
+        RL['calls'].append({'m':s.command,'path':s.path,'auth':s.headers.get('authorization','')})
+        if RL['fail']=='down':  # relay không với tới được: đóng kết nối, không trả lời
+            s.close_connection=True
+            try:s.connection.shutdown(2)
+            except OSError:pass
+            return
+        if RL['fail']=='slow':time.sleep(12);return s.send(201,{'ok':True})
+        sec=s.headers.get('authorization','')[7:];pr=RL['pairs'].get(pid)
+        if s.command=='POST' and not sub:
+            if pr and pr['secret']!=sec:return s.send(409,{'error':'taken'})
+            RL['pairs'][pid]={'secret':sec,'phone':None};return s.send(201,{'ok':True})
+        if not pr:return s.send(404,{'error':'not paired'})
+        if pr['secret']!=sec:return s.send(403,{'error':'forbidden'})
+        if s.command=='GET':return s.send(200,{'phone':pr['phone']})
+        if s.command=='DELETE':del RL['pairs'][pid];return s.send(200,{'ok':True})
+        if sub=='sub':pr['phone']=json.loads(body)['keys'];return s.send(200,{'ok':True})
+        if sub=='beat':
+            RL['beats'].append(json.loads(body or b'{}'));d,RL['down']=RL['down'],None
+            return s.send(200,{'phone':pr['phone'] is not None,'down':d})
+        if sub=='push':
+            if not pr['phone']:return s.send(409,{'error':'no phone'})
+            if RL['fail']=='410':pr['phone']=None;return s.send(410,{'gone':True})
+            RL['raw'].append(body);RL['pushes'].append(decrypt(body));return s.send(201,{'ok':True})
+        s.send(405,{'error':'method'})
+    do_GET=do_POST=do_PUT=do_DELETE=handle_one
+rsrv=http.server.ThreadingHTTPServer(('127.0.0.1',8445),R);threading.Thread(target=rsrv.serve_forever,daemon=True).start()
 def wsend(b):
     h=b'\x82'+(bytes([len(b)]) if len(b)<126 else b'\x7e'+struct.pack('>H',len(b)));socks[-1].sendall(h+b)
 def variant(i,text,mine=False,unread=True,dt=5000):
@@ -185,5 +243,69 @@ with sync_playwright() as p:
     ok('tg unlink clears',until(lambda:ST('tg') is None and tp.locator('#tg-token').count()),1)
     del TG['calls'][:];req();L();time.sleep(1);ok('tg unlinked: no telegram',len(sends()),0)
     ok('popup page errors',te,[])
+    # ---- Điện thoại (Web Push qua relay giả) ----
+    sw.evaluate("async()=>chrome.storage.local.set({relayApi:'http://127.0.0.1:8445',notify:{requests:true,hidden:true,hiddenNames:true,desktop:true}})")
+    pe=[];tp.on('pageerror',lambda e:pe.append(str(e)))
+    PUSHES=lambda:RL['pushes']
+    SHOTS=os.environ.get('SHOTS')  # thư mục: chụp popup ở từng trạng thái điện thoại để xem bằng mắt
+    shot=lambda n:SHOTS and (time.sleep(.6),tp.locator('section:has(> h2:text-is("Gửi về điện thoại"))').screenshot(path=f'{SHOTS}/{n}.png'))
+    def pushed(n=1,t=8):  # đợi n tin đẩy mới (đã giải mã), trả về rồi xoá
+        until(lambda:len(RL['pushes'])>=n,t);r=list(RL['pushes']);del RL['pushes'][:];return r
+    shot('1-not-paired');tp.get_by_role('button',name='Ghép điện thoại').click()
+    ok('push pair: QR shown',until(lambda:tp.locator('#push-qr').count()),1)
+    P=ST('push') or {};pid,sec=P.get('id',''),P.get('secret','')
+    ok('push pair: registered with relay, secret only in header',[pid in RL['pairs'],len(sec)==43,any(sec in c['path'] for c in RL['calls']),all(c['auth']=='Bearer '+sec for c in RL['calls'])],[True,True,False,True])
+    ok('push pair: waiting view, not paired',[tp.locator('#push-hint').count(),ST('push')['phone']],[1,None]);shot('2-waiting-qr')
+    if SHOTS:Path(SHOTS,'qr.json').write_text(json.dumps({'link':f'http://127.0.0.1:8445/pair#{pid}.{sec}','d':tp.get_attribute('#push-qr path','d')}))  # để so với uqr ngoài test
+    # Điện thoại quét QR: trang ghép gửi subscription lên relay (ở đây gọi thẳng relay giả bằng secret trong QR)
+    import urllib.request
+    rq=urllib.request.Request(f'http://127.0.0.1:8445/p/{pid}/sub',method='PUT',data=json.dumps({'endpoint':'https://push.example.invalid/x','keys':{'p256dh':b64u(UA),'auth':b64u(AUTH)}}).encode(),headers={'authorization':'Bearer '+sec,'content-type':'application/json'})
+    urllib.request.urlopen(rq).read()
+    ok('push pair: phone keys stored',until(lambda:(ST('push') or {}).get('phone')),{'p256dh':b64u(UA),'auth':b64u(AUTH)})
+    ok('push pair: confirmation pushed (encrypted)',[m['t'] for m in pushed()],['Đã ghép với máy tính'])
+    ok('push pair: first beat sent',until(lambda:RL['beats'][-1:]),[{'watch':True}])
+    ok('push paired view',until(lambda:tp.get_by_text('Thông báo đẩy',exact=True).count()),1);shot('3-paired')
+    del TG['calls'][:];req();ok('push requests: desktop',len(L()),1)
+    ok('push requests: phone gets label + link',pushed(),[{'t':'Threads','b':'Có tin nhắn đang chờ mới từ người bạn chưa theo dõi','l':'Tin chờ','u':I+'/requests','tag':'requests'}])
+    ok('push body is ciphertext',any(b'Threads' in r or 'chờ'.encode() in r for r in RL['raw']),False)
+    cur['h']=hidden([(55,'Chị Hoa','Còn hàng không shop?',int(time.time()*1000))]);up()
+    ok('push hidden per chat: desktop',W(),[['Chị Hoa','Còn hàng không shop?','Đã ẩn']])
+    ok('push hidden per chat: phone gets name + text',pushed(),[{'t':'Chị Hoa','b':'Còn hàng không shop?','l':'Đã ẩn','u':I+'/t/30000000000000055','tag':'hidden:30000000000000055'}])
+    ok('push no names stored',any(k in json.dumps(sw.evaluate("async()=>[await chrome.storage.local.get(null),await chrome.storage.session.get(null)]"),ensure_ascii=False) for k in('Chị Hoa','Còn hàng')),False)
+    del TG['calls'][:];tp.get_by_role('button',name='Gửi thử',exact=True).first.click()
+    ok('push test message',[m['t'] for m in pushed()],['Gửi thử từ Báo tin Threads'])
+    # Công tắc tắt: không gửi gì lên điện thoại, relay thôi canh máy ngừng
+    tp.get_by_text('Thông báo đẩy',exact=True).click()
+    ok('push switch off: stored, relay told not to watch',[until(lambda:ST('push')['on'] is False),until(lambda:RL['beats'][-1:]==[{'watch':False}])],[True,True])
+    req();ok('push off: desktop still',len(L()),1);time.sleep(1.5);ok('push off: nothing sent',PUSHES(),[])
+    tp.get_by_text('Thông báo đẩy',exact=True).click();until(lambda:ST('push')['on'] is True)
+    # Relay hỏng: thông báo trên máy không bị trễ, lỗi hiện ở popup, gửi được lại thì lỗi mất
+    RL['fail']='down';t0=time.time();req();ok('relay down: desktop not delayed',[len(L()),time.time()-t0<8],[1,True])
+    ok('relay down: error recorded',until(lambda:(ST('pushErr') or {}).get('text')),'Không kết nối được relay')
+    ok('relay down: error shown in popup',until(lambda:tp.locator('#push-err').count() and 'Không kết nối được relay' in tp.inner_text('#push-err')),True);shot('4-error')
+    RL['fail']='slow';t0=time.time();req();ok('relay slow: desktop not delayed',[len(L()),time.time()-t0<8],[1,True])
+    ok('relay slow: timeout recorded',until(lambda:(ST('pushErr') or {}).get('text')=='Relay không trả lời (quá 10 giây)',15),True)
+    RL['fail']=None;del RL['pushes'][:];req();L();ok('relay back: sent, error cleared',[len(pushed()),until(lambda:ST('pushErr') is None)],[1,True])
+    # Máy chạy lại sau khi relay đã báo "máy ngừng": báo "chạy lại" lên điện thoại và Telegram (cả tin "đã ngừng")
+    sw.evaluate("async()=>chrome.storage.local.set({tg:{token:'"+GOOD+"',bot:'shop_bot',chatId:777,on:true}})");del TG['calls'][:]
+    since=int(time.time()*1000)-40*60000;RL['down']=since;nb=len(RL['beats'])
+    sw.evaluate("async()=>{await chrome.storage.local.set({beatAt:0});chrome.alarms.create('now',{when:Date.now()+300})}")
+    ok('beat on tick',until(lambda:len(RL['beats'])>nb),True)
+    hm=lambda t:time.strftime('%H:%M',time.localtime(t/1000))
+    g=pushed();ok('resume: phone told with outage window',[(m['t'],m['b']) for m in g][:1],[('Máy canh tin chạy lại',f'Đã ngừng từ {hm(since)} đến {hm(time.time()*1000)}')])
+    ok('resume: telegram gets stopped + resumed',[c['b']['text'] for c in (until(lambda:len(sends())>=2 and sends()) or [])],[f'⚠️ Máy canh tin đã ngừng (không có tín hiệu từ {hm(since)})',f'✅ Máy canh tin chạy lại (ngừng từ {hm(since)} đến {hm(time.time()*1000)})'])
+    nb=len(RL['beats']);sw.evaluate("async()=>chrome.alarms.create('now',{when:Date.now()+300})");time.sleep(2);ok('beat only every 5 minutes',len(RL['beats']),nb)
+    sw.evaluate("async()=>chrome.storage.local.remove('tg')")
+    tp.evaluate('()=>{window.__c=null}');tp.get_by_role('button',name='Đã sao chép').click();d=until(lambda:tp.evaluate('()=>window.__c'))  # nút đã đổi chữ sau lần sao chép ở phần Telegram
+    ok('diagnostics: push only paired/on, no id/secret/keys',[any(k in (d or '') for k in (pid,sec,b64u(UA),b64u(AUTH))),json.loads(d or '{}').get('push')],[False,{'paired':True,'on':True}])
+    # Điện thoại gỡ quyền (dịch vụ push trả 410): relay báo lại, popup nói điện thoại đã ngắt
+    RL['fail']='410';req();L()
+    ok('push 410: phone marked gone',until(lambda:(ST('push') or {}).get('gone')),True)
+    ok('push 410: popup offers re-pair',until(lambda:tp.get_by_role('button',name='Ghép lại').count()),1);shot('5-phone-gone')
+    RL['fail']=None;req();L();time.sleep(1.5);ok('push gone: nothing sent',PUSHES(),[])
+    tp.get_by_role('button',name='Bỏ').click()
+    ok('push unlink: relay pairing deleted, storage cleared',[until(lambda:ST('push') is None),pid in RL['pairs'],any(c['m']=='DELETE' and pid in c['path'] for c in RL['calls'])],[True,False,True])
+    ok('push unlink: back to start',until(lambda:tp.get_by_role('button',name='Ghép điện thoại').count()),1)
+    ok('push popup page errors',pe,[])
     x.close()
 sys.exit(1 if FAILED else 0)
