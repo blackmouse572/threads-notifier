@@ -34,6 +34,29 @@ def cert():
     f=Path(tempfile.mkdtemp())/'test.pem';f.write_bytes(k.private_bytes(S.Encoding.PEM,S.PrivateFormat.PKCS8,S.NoEncryption())+c.public_bytes(S.Encoding.PEM));return f
 srv=http.server.ThreadingHTTPServer(('127.0.0.1',8443),H);c=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);c.load_cert_chain(cert());srv.socket=c.wrap_socket(srv.socket,server_side=True)
 threading.Thread(target=srv.serve_forever,daemon=True).start()
+# Telegram Bot API giả (http://127.0.0.1:8444/bot<token>/<method>), extension trỏ vào qua storage tgApi.
+# Ghi lại mọi lệnh gọi. TG['fail']: None, '500', 'slow' (quá 10 giây), '429' (một lần, retry_after 1).
+GOOD='123456:GOOD-token';TG={'calls':[],'ups':[],'fail':None}
+class T(http.server.BaseHTTPRequestHandler):
+    protocol_version='HTTP/1.1'
+    def log_message(s,*a):pass
+    def send(s,code,o):
+        b=json.dumps(o).encode() if o is not None else b'<html>Bad Gateway</html>'
+        try:s.send_response(code);s.send_header('access-control-allow-origin','*');s.send_header('access-control-allow-headers','content-type');s.send_header('content-type','application/json');s.send_header('content-length',str(len(b)));s.end_headers();s.wfile.write(b)
+        except OSError:pass  # extension đã bỏ (hết giờ chờ)
+    def do_OPTIONS(s):s.send(204,{})
+    def do_POST(s):
+        b=json.loads(s.rfile.read(int(s.headers.get('content-length',0))) or b'{}');_,bot,m=s.path.split('/');tok=bot[3:]
+        TG['calls'].append({'m':m,'tok':tok,'b':b})
+        if tok!=GOOD:return s.send(401,{'ok':False,'error_code':401,'description':'Unauthorized'})
+        if m=='sendMessage' and TG['fail']=='500':return s.send(500,None)
+        if m=='sendMessage' and TG['fail']=='slow':time.sleep(12);return s.send(200,{'ok':True,'result':{}})
+        if m=='sendMessage' and TG['fail']=='429':TG['fail']=None;return s.send(429,{'ok':False,'error_code':429,'description':'Too Many Requests: retry after 1','parameters':{'retry_after':1}})
+        if m=='getMe':return s.send(200,{'ok':True,'result':{'id':42,'is_bot':True,'username':'shop_bot'}})
+        if m=='getUpdates':return s.send(200,{'ok':True,'result':[u for u in TG['ups'] if u['update_id']>=b.get('offset',0)]})
+        if m=='sendMessage':return s.send(200,{'ok':True,'result':{'message_id':len(TG['calls'])}})
+        s.send(404,{'ok':False,'error_code':404,'description':'Not Found'})
+tsrv=http.server.ThreadingHTTPServer(('127.0.0.1',8444),T);threading.Thread(target=tsrv.serve_forever,daemon=True).start()
 def wsend(b):
     h=b'\x82'+(bytes([len(b)]) if len(b)<126 else b'\x7e'+struct.pack('>H',len(b)));socks[-1].sendall(h+b)
 def variant(i,text,mine=False,unread=True,dt=5000):
@@ -100,5 +123,67 @@ with sync_playwright() as p:
     for mins,want in((30,False),(5,True)):
         n=len(socks);sw.evaluate(f"async()=>{{await chrome.storage.local.set({{minutes:{mins},lastRefresh:Date.now()-600000}});chrome.alarms.create('now',{{when:Date.now()+500}})}}");time.sleep(4)
         ok(f'minutes={mins} reload',len(socks)>n,want)
+    # ---- Telegram ----
+    sw.evaluate("async()=>chrome.storage.local.set({tgApi:'http://127.0.0.1:8444',lastRefresh:Date.now(),minutes:30})")  # không tải lại giữa chừng
+    tp=x.new_page();te=[];tp.on('pageerror',lambda e:te.append(str(e)));tp.set_viewport_size({'width':332,'height':700});tp.goto(f'chrome-extension://{eid}/popup.html');time.sleep(.5)
+    tp.get_by_role('button',name='Cài đặt').click();time.sleep(.5)
+    ST=lambda k:sw.evaluate(f"async()=>(await chrome.storage.local.get('{k}'))['{k}']??null")
+    ask=lambda m:tp.evaluate("m=>chrome.runtime.sendMessage(m)",m)
+    sends=lambda:[c for c in TG['calls'] if c['m']=='sendMessage']
+    def until(f,t=10):
+        end=time.time()+t
+        while time.time()<end:
+            v=f()
+            if v:return v
+            time.sleep(.3)
+        return f()
+    tp.fill('#tg-token','999:bad');tp.get_by_role('button',name='Kết nối').click()
+    ok('tg bad token: error shown',until(lambda:tp.locator('#tg-err').count() and tp.inner_text('#tg-err')),'Unauthorized')
+    ok('tg bad token: nothing stored',[ST('tg'),ST('tgPair')],[None,None])
+    r=ask({'kind':'tgSetToken','token':' '+GOOD+' '});code=(ST('tgPair') or {}).get('code','')
+    ok('tg good token: link has bot and code',[r.get('link'),len(code)>=12],[f'https://t.me/shop_bot?start={code}',True])
+    ok('tg pairing view shown',until(lambda:tp.get_by_role('button',name='Mở bot trên Telegram').count()),1)
+    TG['ups'].append({'update_id':501,'message':{'message_id':1,'text':'/start sai-ma','chat':{'id':555,'type':'private'}}})
+    time.sleep(4);ok('tg wrong code ignored',[ST('tg')['chatId'],ST('tgPair')['offset']],[None,502])
+    TG['ups'].append({'update_id':502,'message':{'message_id':2,'text':'/start '+code,'chat':{'id':777,'type':'private'}}})
+    ok('tg /start code: chatId stored',until(lambda:(ST('tg') or {}).get('chatId')),777)
+    time.sleep(1);ok('tg confirmation sent',[(c['b']['chat_id'],c['b']['text']) for c in sends()],[(777,'Đã kết nối. Tin mới ở Tin chờ / Đã ẩn sẽ được gửi về đây.')])
+    ok('tg update offset acknowledged',any(c['m']=='getUpdates' and c['b'].get('offset')==503 for c in TG['calls']),True)
+    ok('tg paired view shows bot',until(lambda:tp.get_by_text('@shop_bot').count()),1)
+    del TG['calls'][:];tp.get_by_role('button',name='Gửi thử',exact=True).click()
+    ok('tg test message',until(lambda:[c['b']['text'] for c in sends()]),['Gửi thử từ Báo tin Threads'])
+    def last(n=1,t=8):  # đợi n tin Telegram mới, trả về [text, url nút]
+        until(lambda:len(sends())>=n,t);r=[[c['b']['text'],c['b'].get('reply_markup',{}).get('inline_keyboard',[[{}]])[0][0].get('url'),c['b'].get('parse_mode')] for c in sends()];del TG['calls'][:];return r
+    def req(k=1):
+        b=copy.deepcopy(cur['b']);b['data']['get_slide_mailbox_for_iris_subscription']['requests_metadata']['unseen_badge_count']+=k;cur['b']=b;go()
+    I='https://www.threads.com/messages'
+    del TG['calls'][:];sw.evaluate("async()=>chrome.storage.local.set({notify:{requests:true,hidden:true,hiddenNames:false}})")
+    up();ok('tg hidden count: desktop',W(),CNT(1));ok('tg hidden count: telegram + button',last(),[['🔒 <b>Đã ẩn</b>: có 1 tin nhắn mới',I+'/hidden','HTML']])
+    sw.evaluate("async()=>chrome.storage.local.set({notify:{requests:true,hidden:true,hiddenNames:true}})")
+    cur['h']=hidden([(54,'Bé <Na> & Co','Giá <b>1tr</b> & ship?',int(time.time()*1000))]);up()
+    ok('tg hidden per chat: desktop',W(),[['Bé <Na> & Co','Giá <b>1tr</b> & ship?','Đã ẩn']])
+    ok('tg hidden per chat: escaped name + text, chat button',last(),[['🔒 <b>Đã ẩn</b> · <b>Bé &lt;Na&gt; &amp; Co</b>\nGiá &lt;b&gt;1tr&lt;/b&gt; &amp; ship?',I+'/t/30000000000000054','HTML']])
+    ok('tg no names stored',any(k in json.dumps(sw.evaluate("async()=>[await chrome.storage.local.get(null),await chrome.storage.session.get(null)]"),ensure_ascii=False) for k in('Bé','1tr')),False)
+    req();ok('tg requests: desktop',len(L()),1);ok('tg requests: telegram',last(),[['📨 <b>Tin chờ</b>: có tin nhắn mới từ người bạn chưa theo dõi',I+'/requests','HTML']])
+    sw.evaluate("async()=>{const{tg}=await chrome.storage.local.get('tg');await chrome.storage.local.set({tg:{...tg,on:false}})}")
+    req();ok('tg off: desktop still',len(L()),1);time.sleep(1.5);ok('tg off: no telegram',len(sends()),0)
+    sw.evaluate("async()=>{const{tg}=await chrome.storage.local.get('tg');await chrome.storage.local.set({tg:{...tg,on:true},notify:{requests:true,hidden:true,hiddenNames:true,desktop:false}})}")
+    req();ok('desktop off: no notification',L(),[]);ok('desktop off: telegram still',len(last()),1)
+    sw.evaluate("async()=>chrome.storage.local.set({notify:{requests:true,hidden:true,hiddenNames:true,desktop:true}})")
+    TG['fail']='500';req();ok('tg 500: desktop still fires',len(L()),1)
+    ok('tg 500: error recorded',until(lambda:(ST('tgErr') or {}).get('text')),'Telegram lỗi HTTP 500')
+    ok('tg error shown in popup',until(lambda:tp.locator('#tg-err').count() and 'HTTP 500' in tp.inner_text('#tg-err')),True)
+    ERR=lambda t:until(lambda:(ST('tgErr') or {}).get('text')==t,15) and t
+    sw.evaluate("async()=>chrome.storage.local.set({tgErr:null})");TG['fail']='slow';t0=time.time();req();ok('tg timeout: desktop not delayed',[len(L()),time.time()-t0<8],[1,True])
+    ok('tg timeout: error recorded',ERR('Telegram không trả lời (quá 10 giây)'),'Telegram không trả lời (quá 10 giây)')
+    sw.evaluate("async()=>chrome.storage.local.set({tgErr:{text:'cũ',at:1}})")  # lỗi cũ: gửi được thì phải mất
+    TG['fail']='429';del TG['calls'][:];req();L();ok('tg 429: one retry after retry_after, error cleared',[len(until(lambda:len(sends())>=2 and sends(),6) or []),until(lambda:ST('tgErr') is None,4)],[2,True])
+    tp.evaluate("()=>{window.__c=null;Object.defineProperty(navigator,'clipboard',{value:{writeText:async t=>{window.__c=t}}})}")
+    tp.get_by_role('button',name='Sao chép chẩn đoán').click();d=until(lambda:tp.evaluate('()=>window.__c'))
+    ok('diagnostics: no token, only paired/on',[GOOD in (d or ''),'shop_bot' in (d or ''),'777' in (d or ''),json.loads(d or '{}').get('tg')],[False,False,False,{'paired':True,'on':True}])
+    tp.get_by_role('button',name='Ngắt kết nối').click()
+    ok('tg unlink clears',until(lambda:ST('tg') is None and tp.locator('#tg-token').count()),1)
+    del TG['calls'][:];req();L();time.sleep(1);ok('tg unlinked: no telegram',len(sends()),0)
+    ok('popup page errors',te,[])
     x.close()
 sys.exit(1 if FAILED else 0)

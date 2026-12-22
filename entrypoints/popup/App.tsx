@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { flushSync } from 'react-dom';
-import { Button, Card, Chip, Description, Label, ListBox, Select, Separator, Switch } from '@heroui/react';
+import { Button, Card, Chip, Description, Input, Label, ListBox, Select, Separator, Switch, TextField } from '@heroui/react';
 import { Check, Gear, TriangleExclamation, Xmark } from '@gravity-ui/icons';
 import DevTools from './DevTools';
 
 const INBOX = 'https://www.threads.com/messages';
 
-type Notify = { requests: boolean; hidden: boolean; hiddenNames: boolean };
+type Notify = { requests: boolean; hidden: boolean; hiddenNames: boolean; desktop: boolean };
+// Bot Telegram riêng của chủ shop. Token chỉ dùng để gọi Bot API, không đưa vào chẩn đoán.
+type Tg = { token: string; bot: string; chatId: number | null; on: boolean };
 type Stored = {
   me: string | null;
   stats: Record<string, number>;
@@ -19,13 +21,16 @@ type Stored = {
   countDiag: unknown;
   box: Record<'PENDING' | 'SPAM', { ids: string[]; at: number }>; // tổng số ở Tin chờ / Đã ẩn
   today: { day: string; requests: number; hidden?: number };
+  tg: Tg | null;
+  tgPair: { code: string; until: number } | null; // đang chờ bấm Start trong bot
+  tgErr: { text: string; at: number } | null; // lỗi gửi Telegram gần nhất
 };
 const EVERY = [3, 5, 10, 15, 30]; // các mức chọn được; không cho dưới 3 phút để khỏi tải lại dồn dập
 const DEF: Stored = {
   me: null,
   stats: {},
   samples: [],
-  notify: { requests: true, hidden: true, hiddenNames: false },
+  notify: { requests: true, hidden: true, hiddenNames: false, desktop: true },
   minutes: 5,
   requests: null,
   hidden: null,
@@ -33,6 +38,9 @@ const DEF: Stored = {
   countDiag: null,
   box: { PENDING: { ids: [], at: 0 }, SPAM: { ids: [], at: 0 } },
   today: { day: '', requests: 0, hidden: 0 },
+  tg: null,
+  tgPair: null,
+  tgErr: null,
 };
 
 // Thiết kế: https://doop.design/c/pi4EMFDpxF (Popup · Đang canh / Bị đăng xuất / Cài đặt)
@@ -50,7 +58,8 @@ export default function App() {
     })();
     // Số đếm đổi khi tab Threads tải lại hộp thư: cập nhật luôn nếu popup đang mở
     const onChange = (c: Record<string, Browser.storage.StorageChange>) =>
-      setS((p) => p && { ...p, ...Object.fromEntries(Object.entries(c).filter(([k]) => k in DEF).map(([k, v]) => [k, v.newValue])) });
+      // Khoá bị xoá (vd. ngắt Telegram) thì về giá trị mặc định
+      setS((p) => p && { ...p, ...Object.fromEntries(Object.entries(c).filter(([k]) => k in DEF).map(([k, v]) => [k, v.newValue ?? DEF[k as keyof Stored]])) });
     browser.storage.local.onChanged.addListener(onChange);
     return () => browser.storage.local.onChanged.removeListener(onChange);
   }, []);
@@ -283,7 +292,8 @@ function Settings({ s, setNotify, setMinutes }: { s: Stored; setNotify: (k: keyo
   const copyDiag = async () => {
     // Chỉ có số đếm và tên trường, không có ID, tên người hay nội dung
     await navigator.clipboard.writeText(
-      JSON.stringify({ v: browser.runtime.getManifest().version, meKnown: !!s.me, notify: s.notify, counts: { requests: s.requests, hidden: s.hidden, pending: s.box.PENDING.ids.length, spam: s.box.SPAM.ids.length }, countDiag: s.countDiag, stats: s.stats, samples: s.samples }, null, 1),
+      // Telegram: chỉ cho biết đã kết nối / đang bật, không có token, tên bot hay chat id
+      JSON.stringify({ v: browser.runtime.getManifest().version, meKnown: !!s.me, notify: s.notify, tg: { paired: !!s.tg?.chatId, on: !!s.tg?.on }, counts: { requests: s.requests, hidden: s.hidden, pending: s.box.PENDING.ids.length, spam: s.box.SPAM.ids.length }, countDiag: s.countDiag, stats: s.stats, samples: s.samples }, null, 1),
     );
     setCopied(true);
   };
@@ -309,8 +319,12 @@ function Settings({ s, setNotify, setMinutes }: { s: Stored; setNotify: (k: keyo
             set={(v) => setNotify('hiddenNames', v)}
             disabled={!s.notify.hidden}
           />
+          <Separator className="mx-4 w-auto" />
+          {/* Kênh báo trên máy này; Telegram có công tắc riêng ở dưới, hai kênh độc lập */}
+          <Row label="Trên máy tính" detail="Thông báo góc màn hình" on={s.notify.desktop} set={(v) => setNotify('desktop', v)} />
         </Card>
       </section>
+      <Telegram s={s} />
       <section className="flex flex-col gap-1.5">
         <h2 className="px-1 text-xs font-medium text-muted">Tải lại tab Threads</h2>
         <Card className="gap-0 overflow-hidden p-0">
@@ -345,6 +359,82 @@ function Settings({ s, setNotify, setMinutes }: { s: Stored; setNotify: (k: keyo
       {/* Bản build thật: import.meta.env.DEV là false nên Vite bỏ hẳn phần này */}
       {import.meta.env.DEV && <DevTools />}
     </>
+  );
+}
+
+// Gửi về điện thoại qua bot Telegram của chủ shop. Ba trạng thái: chưa kết nối (dán token) → chờ bấm Start → đã kết nối.
+// Mọi lệnh gọi qua nền (background.js), popup chỉ đọc storage; chatId tới thì storage.onChanged cập nhật giao diện.
+function Telegram({ s }: { s: Stored }) {
+  const [token, setToken] = useState('');
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState(false);
+  const ask = (m: Record<string, unknown>) => browser.runtime.sendMessage(m) as Promise<{ error?: string; link?: string } | undefined>;
+  const paired = !!s.tg?.chatId;
+  const pairing = !paired && !!s.tg?.token && !!s.tgPair && s.tgPair.until > Date.now();
+  const link = pairing ? `https://t.me/${s.tg!.bot}?start=${s.tgPair!.code}` : '';
+
+  // Đang chờ Start: hỏi nền mỗi 3 giây (nền không tự nghe được Telegram). Popup đóng thì nhịp 1 phút ở nền làm tiếp.
+  useEffect(() => {
+    if (!pairing) return;
+    void ask({ kind: 'tgPoll' });
+    const t = setInterval(() => void ask({ kind: 'tgPoll' }), 3000);
+    return () => clearInterval(t);
+  }, [pairing]);
+
+  const connect = async () => {
+    setBusy(true);
+    setErr('');
+    const r = await ask({ kind: 'tgSetToken', token });
+    setBusy(false);
+    if (r?.error) return setErr(r.error);
+    setToken('');
+  };
+  const test = async () => setSent(!(await ask({ kind: 'tgTest' }))?.error);
+  const unlink = () => void ask({ kind: 'tgUnlink' });
+  const setOn = (on: boolean) => void browser.storage.local.set({ tg: { ...s.tg!, on } });
+
+  return (
+    <section className="flex flex-col gap-1.5">
+      <h2 className="px-1 text-xs font-medium text-muted">Gửi về điện thoại</h2>
+      <Card className="gap-0 overflow-hidden p-0">
+        {paired ? (
+          <>
+            <Row label="Telegram" detail={'@' + s.tg!.bot} on={s.tg!.on} set={setOn} />
+            <Separator className="mx-4 w-auto" />
+            <div className="flex flex-col gap-2 px-4 py-3">
+              <div className="flex gap-2">
+                <Button size="sm" variant="tertiary" className="flex-1" onPress={test}><SwapText text={sent ? 'Đã gửi, xem Telegram' : 'Gửi thử'} /></Button>
+                <Button size="sm" variant="ghost" onPress={unlink}>Ngắt kết nối</Button>
+              </div>
+              {s.tgErr && (
+                <p id="tg-err" className="text-xs text-danger">
+                  Lỗi gửi lúc {new Date(s.tgErr.at).toLocaleTimeString('vi', { hour: '2-digit', minute: '2-digit' })}: {s.tgErr.text}
+                </p>
+              )}
+            </div>
+          </>
+        ) : pairing ? (
+          <div className="flex flex-col gap-2 px-4 py-3">
+            <Button fullWidth onPress={() => void browser.tabs.create({ url: link })}>Mở bot trên Telegram</Button>
+            <Description id="tg-hint">Bấm Start trong Telegram. Trang này sẽ tự cập nhật.</Description>
+            {s.tgErr && <p className="text-xs text-danger">{s.tgErr.text}</p>}
+            <Button size="sm" variant="ghost" className="self-center" onPress={unlink}>Huỷ</Button>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-2 px-4 py-3">
+            <Description>Tạo bot với @BotFather trên Telegram, dán mã bot vào đây</Description>
+            <div className="flex gap-2">
+              <TextField aria-label="Mã bot Telegram" value={token} onChange={setToken} isInvalid={!!err} className="min-w-0 flex-1">
+                <Input id="tg-token" variant="secondary" placeholder="123456:ABC..." autoComplete="off" spellCheck={false} />
+              </TextField>
+              <Button onPress={connect} isPending={busy} isDisabled={!token.trim()}>Kết nối</Button>
+            </div>
+            {err && <p id="tg-err" className="text-xs text-danger">{err}</p>}
+          </div>
+        )}
+      </Card>
+    </section>
   );
 }
 

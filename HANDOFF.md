@@ -12,6 +12,7 @@ State as of 22 Dec 2026, version 0.1.0.
 | Background reload of the inbox tab every 5 min | Works against the fake |
 | Instant notification over WebSocket | **Unproven.** The frame format is a guess; no real frame has been captured. |
 | Use on the live threads.com site | **Not confirmed yet** |
+| Telegram (alerts also sent to the owner's own bot) | Works against a local fake of the Bot API. **Not yet tried with a real bot.** |
 
 ## First thing to do
 
@@ -74,6 +75,42 @@ The first capture missed the socket because the page was not reloaded.
   elsewhere a thread is only added, and removed when it shows up in another folder (e.g. accepted). Stale until the folder page is opened again.
 - `entrypoints/popup/` (React + HeroUI v3 + Tailwind v4), design at https://doop.design/c/pi4EMFDpxF: one status card (no tab / inbox not read / watching) with today's counts; ⚙ opens settings: which folders to notify (`notify.requests`, `notify.hidden` in storage), test notification, diagnostics. The reload interval (`minutes`, default 5; choices 3, 5, 10, 15, 30) is set in ⚙ › "Kiểm tra mỗi"; the background reads it every tick, so a change applies without restart.
 
+- Desktop notifications have their own switch, `notify.desktop` (default on), popup ⚙ › "Báo những tin" › "Trên máy tính".
+  It sits in that card (not under "Gửi về điện thoại") because that heading is about the phone; Telegram and desktop are independent channels.
+
+## Telegram
+
+Every alert (Requests rise, Hidden count-only, Hidden per chat with name + text) can also go to a Telegram bot that the owner creates.
+There is no server of ours: the service worker calls `https://api.telegram.org/bot<token>/<method>` directly (`lib/telegram.js`: JSON POST, 10 s timeout,
+returns `result` or throws with Telegram's `description`).
+
+Owner setup:
+1. In Telegram, open @BotFather → `/newbot` → pick a name → copy the token it gives.
+2. Popup ⚙ › "Gửi về điện thoại": paste the token, press "Kết nối". A bad token shows Telegram's error and nothing is stored.
+3. Press "Mở bot trên Telegram" (opens `https://t.me/<bot>?start=<code>`), then Start in Telegram. The popup switches to "Telegram @<bot>" and the bot
+   replies "Đã kết nối…". Pairing must finish within 5 minutes, or press "Kết nối" again.
+4. "Gửi thử" sends a test message; the "Telegram" switch pauses sending; "Ngắt kết nối" forgets the token and chat.
+
+- Pairing: `getMe` checks the token; a random 16-hex code is stored. The extension then reads `getUpdates` (no long-poll, `timeout: 0`) looking for
+  `/start <code>`; other messages / wrong codes are skipped and acknowledged by `offset`. The match's `chat.id` becomes `chatId`.
+  A service worker cannot listen for Telegram on its own and may be suspended at any time, so the poll is driven from outside: the popup asks every
+  3 s while it is open, and the existing 1-minute `tick` alarm continues after the popup closes. Code, offset and deadline are in storage, so a
+  restarted worker carries on. After 5 minutes without Start, the token is dropped.
+- Fan-out lives in `notify()` in `background.js` (the one function all alerts go through): desktop if `notify.desktop`, Telegram if `tg.on && tg.chatId`.
+  Messages use HTML parse mode, user text escaped, plus an inline URL button "Mở trên Threads" to the same page the desktop notification opens
+  (the chat for a per-chat Hidden alert, `/messages/hidden`, `/messages/requests`).
+- Sending is on its own queue and never awaited by the alert path, so a slow or failing Telegram does not delay desktop alerts or `onData`.
+  Failures (network, timeout, 401, 403 blocked, 500) are recorded as `tgErr = { text, at }` (no message content) and shown in the popup; the next
+  successful send clears it. 429 gets one retry after `retry_after` (max 60 s). A send queued when the worker is suspended is lost (not retried).
+- Storage (`chrome.storage.local`): `tg = { token, bot, chatId, on }`, `tgPair = { code, until, offset }` while pairing, `tgErr`, `tgApi`
+  (Bot API base URL, default `https://api.telegram.org`; the test points it at a fake). Host permission `https://api.telegram.org/*`.
+- Popup commands go to the background as messages `tgSetToken`, `tgPoll`, `tgTest`, `tgUnlink`, accepted only from extension pages (not content scripts).
+- Privacy: the token is stored in plain `chrome.storage.local` on this computer (anyone with access to the browser profile can read it).
+  "Sao chép chẩn đoán" shows only `tg: { paired, on }`. When "Kèm tên và nội dung" is on, the sender's name and message text go through Telegram's
+  servers to the owner's chat; they are never stored by the extension.
+- Limits: alerts only flow while this computer, the browser and the Threads tab are running. There is no "machine is down" alert (that needs the
+  planned relay). No Accept / reply buttons yet, only the link button. `getUpdates` fails (shown as error) if the bot has a webhook set.
+
 Inbox messages are still parsed (diagnostics, `me`), but never notified. Updating from an older version deletes the stored `since`, `seen` and `names`.
 
 ## What the capture showed
@@ -113,7 +150,7 @@ what is needed. Requests and Hidden only fill in after the owner opens those pag
 
 ## Constraints
 
-- Passive by design: read what the page loads, do not call Threads' private API. This lowers, but does not remove, the risk of Meta acting on the account.
+- Passive by design: read what the page loads, do not call Threads' private API. (The only outgoing requests are to the owner's Telegram bot, if connected.) This lowers, but does not remove, the risk of Meta acting on the account.
 - Personal use only. Do not ship it as an Ecbot channel: customers' accounts would carry that risk.
 - The original HAR holds session tokens and private messages. It is not in this package; do not commit it.
 
@@ -126,5 +163,8 @@ what is needed. Requests and Hidden only fill in after the owner opens those pag
     playwright install chromium
     python run.py
 
+Or, without a venv: `uv run --no-project --with playwright --with cryptography python test/run.py` from the repo root.
+
 Loads `.output/chrome-mv3`; set `EXT_DIR` to test another build (e.g. `.output/chrome-mv3-dev` while `pnpm dev` runs).
-Uses made-up data and a local server on port 8443. Exits non-zero on failure.
+Uses made-up data, a local fake of threads.com on port 8443 and a fake Telegram Bot API on `http://127.0.0.1:8444` (never contacts Telegram).
+Exits non-zero on failure. Takes about 2 minutes (one Telegram check waits out the 10 s timeout).

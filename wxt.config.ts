@@ -6,10 +6,10 @@ export default defineConfig({
   vite: () => ({ plugins: [tailwindcss()] }),
   manifest: {
     name: 'Báo tin nhắn Threads',
-    description: 'Báo khi có tin nhắn Threads mới. Chỉ đọc dữ liệu trang tự tải, không gửi đi đâu.',
+    description: 'Báo khi có tin nhắn Threads mới. Chỉ đọc dữ liệu trang tự tải; chỉ gửi đi khi bạn kết nối bot Telegram của mình.',
     minimum_chrome_version: '111',
     permissions: ['notifications', 'storage', 'alarms'],
-    host_permissions: ['https://www.threads.com/*'],
+    host_permissions: ['https://www.threads.com/*', 'https://api.telegram.org/*'],
     icons: { 128: 'icon.png' },
   },
 });
