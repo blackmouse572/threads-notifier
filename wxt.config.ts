@@ -10,6 +10,7 @@ export default defineConfig({
     minimum_chrome_version: '111',
     permissions: ['notifications', 'storage', 'alarms'],
     host_permissions: ['https://www.threads.com/*'],
-    icons: { 128: 'icon.png' },
+    // Logo: https://doop.design/c/pi4EMFDpxF?page=ItLgyBMdUQ (bản vẽ gốc: docs/logo.svg)
+    icons: { 16: 'icon-16.png', 32: 'icon-32.png', 48: 'icon-48.png', 128: 'icon.png' },
   },
 });
