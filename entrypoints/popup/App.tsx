@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { flushSync } from 'react-dom';
 import { Button, Card, Chip, Description, Label, Separator, Switch } from '@heroui/react';
 import { Check, Gear, TriangleExclamation, Xmark } from '@gravity-ui/icons';
+import DevTools from './DevTools';
 
 const INBOX = 'https://www.threads.com/messages';
 
@@ -293,6 +294,8 @@ function Settings({ s, setNotify }: { s: Stored; setNotify: (k: keyof Notify, v:
         <Button fullWidth variant="tertiary" onPress={test}><SwapText text={sent ? 'Đã gửi, xem góc màn hình' : 'Gửi thử thông báo'} /></Button>
         <Button size="sm" variant="ghost" onPress={copyDiag}><SwapText text={copied ? 'Đã sao chép' : 'Sao chép chẩn đoán'} /></Button>
       </div>
+      {/* Bản build thật: import.meta.env.DEV là false nên Vite bỏ hẳn phần này */}
+      {import.meta.env.DEV && <DevTools />}
     </>
   );
 }
