@@ -21,3 +21,19 @@ def mailbox():
     return {"data": {"get_slide_mailbox_for_iris_subscription": {
         "id": ME, "threads_by_folder": {"edges": [thread(n) for n in range(10)]},
         "requests_metadata": {"unseen_badge_count": 0}, "hidden_metadata": {"unseen_badge_count": 0}}}}
+
+def spam(n, name, text, ts):
+    """Cuộc chat ở Đã ẩn (folder SPAM). text rỗng = tin không phải chữ (ảnh, sticker)."""
+    t = thread(n); node = t["node"]; ti = node["as_micg_interface"]
+    ti.update(folder="SPAM", is_unread=True, timestamp_ms=str(ts))
+    m = node["messages"]["edges"][0]["node"]["as_micg_interface"]
+    m.update(message_id=f"mid.spam{n}.{ts}", timestamp_ms=str(ts))
+    m["sender"]["name"] = name
+    m["content"] = {"__typename": "THMessageTextContent", "text_body": text} if text else {"__typename": "THMessageImageContent"}
+    return t
+
+def hidden(items):
+    """Danh sách trang /messages/hidden: items = [(n, name, text, ts)]."""
+    return {"data": {"get_slide_mailbox_for_iris_subscription": {
+        "id": ME, "threads_by_folder": {"edges": [spam(*i) for i in items]},
+        "requests_metadata": {"unseen_badge_count": 0}, "hidden_metadata": {"unseen_badge_count": 0}}}}
