@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { flushSync } from 'react-dom';
-import { Button, Card, Chip, Description, Label, Separator, Switch } from '@heroui/react';
+import { Button, Card, Chip, Description, Label, ListBox, Select, Separator, Switch } from '@heroui/react';
 import { Check, Gear, TriangleExclamation, Xmark } from '@gravity-ui/icons';
 
 const INBOX = 'https://www.threads.com/messages';
@@ -11,6 +11,7 @@ type Stored = {
   stats: Record<string, number>;
   samples: unknown[];
   notify: Notify;
+  minutes: number; // tab Threads tải lại sau mỗi bấy nhiêu phút
   requests: number | null; // chưa xem ở Tin chờ
   hidden: number | null; // chưa xem ở Đã ẩn
   countsAt: number;
@@ -18,11 +19,13 @@ type Stored = {
   box: Record<'PENDING' | 'SPAM', { ids: string[]; at: number }>; // tổng số ở Tin chờ / Đã ẩn
   today: { day: string; requests: number; hidden?: number };
 };
+const EVERY = [3, 5, 10, 15, 30]; // các mức chọn được; không cho dưới 3 phút để khỏi tải lại dồn dập
 const DEF: Stored = {
   me: null,
   stats: {},
   samples: [],
   notify: { requests: true, hidden: true },
+  minutes: 5,
   requests: null,
   hidden: null,
   countsAt: 0,
@@ -59,6 +62,11 @@ export default function App() {
     setS({ ...s, notify });
   };
 
+  const setMinutes = (minutes: number) => {
+    browser.storage.local.set({ minutes }); // nền đọc lại mỗi phút nên có hiệu lực ngay, không cần khởi động lại
+    setS({ ...s, minutes });
+  };
+
   return (
     <main className="flex flex-col gap-4 p-4">
       <Header settings={view === 'settings'} toggle={() => setView(view === 'home' ? 'settings' : 'home')} />
@@ -70,7 +78,7 @@ export default function App() {
           {tab && s.me && <Today s={s} />}
         </section>
         <section className="t-page flex flex-col gap-4" data-page-id="2" inert={view !== 'settings'}>
-          <Settings s={s} setNotify={setNotify} />
+          <Settings s={s} setNotify={setNotify} setMinutes={setMinutes} />
         </section>
       </div>
     </main>
@@ -263,7 +271,7 @@ function Today({ s }: { s: Stored }) {
   );
 }
 
-function Settings({ s, setNotify }: { s: Stored; setNotify: (k: keyof Notify, v: boolean) => void }) {
+function Settings({ s, setNotify, setMinutes }: { s: Stored; setNotify: (k: keyof Notify, v: boolean) => void; setMinutes: (m: number) => void }) {
   const [sent, setSent] = useState(false);
   const [copied, setCopied] = useState(false);
 
@@ -279,6 +287,10 @@ function Settings({ s, setNotify }: { s: Stored; setNotify: (k: keyof Notify, v:
     setCopied(true);
   };
 
+  // Giá trị lưu không nằm trong danh sách (sửa tay, bản cũ, 0 = tắt) thì hiển thị mức gần nhất;
+  // chỉ khi người dùng chọn lại mới ghi đè, nên không tự đổi cài đặt cũ.
+  const shown = EVERY.reduce((a, b) => (Math.abs(b - s.minutes) < Math.abs(a - s.minutes) ? b : a));
+
   return (
     <>
       <section className="flex flex-col gap-1.5">
@@ -287,6 +299,33 @@ function Settings({ s, setNotify }: { s: Stored; setNotify: (k: keyof Notify, v:
           <Row label="Tin chờ" detail="Người lạ nhắn lần đầu" on={s.notify.requests} set={(v) => setNotify('requests', v)} />
           <Separator className="mx-4 w-auto" />
           <Row label="Đã ẩn" detail="Threads tự ẩn, dễ bị sót" on={s.notify.hidden} set={(v) => setNotify('hidden', v)} />
+        </Card>
+      </section>
+      <section className="flex flex-col gap-1.5">
+        <h2 className="px-1 text-xs font-medium text-muted">Tải lại tab Threads</h2>
+        <Card className="gap-0 overflow-hidden p-0">
+          <div className="flex items-center justify-between gap-3 px-4 py-3">
+            <span className="flex flex-col">
+              <span className="text-sm font-medium">Kiểm tra mỗi</span>
+              <Description>Tải lại tab Threads để xem có khách mới</Description>
+            </span>
+            <Select aria-label="Kiểm tra mỗi" variant="secondary" className="w-24 shrink-0" value={shown} onChange={(v) => setMinutes(Number(v))}>
+              <Select.Trigger>
+                <Select.Value />
+                <Select.Indicator />
+              </Select.Trigger>
+              <Select.Popover>
+                <ListBox>
+                  {EVERY.map((m) => (
+                    <ListBox.Item key={m} id={m} textValue={`${m} phút`}>
+                      {m} phút
+                      <ListBox.ItemIndicator />
+                    </ListBox.Item>
+                  ))}
+                </ListBox>
+              </Select.Popover>
+            </Select>
+          </div>
         </Card>
       </section>
       <div className="flex flex-col items-center gap-2">

@@ -70,5 +70,9 @@ with sync_playwright() as p:
     n=len(socks);b=copy.deepcopy(cur['b']);b['data']['get_slide_mailbox_for_iris_subscription']['hidden_metadata']['unseen_badge_count']+=1;cur['b']=b
     sw.evaluate("async()=>{await chrome.storage.local.set({lastRefresh:0});chrome.alarms.create('now',{when:Date.now()+500})}");time.sleep(4)
     ok('background refresh notifies hidden',L(),['Có 1 tin nhắn mới bị Threads đưa vào Đã ẩn']);print('reloaded',len(socks)>n)
+    # Chu kỳ tải lại: 30 phút mà lần cuối cách 10 phút thì không tải; đổi về 5 phút thì tải (đọc lại mỗi nhịp, không cần khởi động lại)
+    for mins,want in((30,False),(5,True)):
+        n=len(socks);sw.evaluate(f"async()=>{{await chrome.storage.local.set({{minutes:{mins},lastRefresh:Date.now()-600000}});chrome.alarms.create('now',{{when:Date.now()+500}})}}");time.sleep(4)
+        ok(f'minutes={mins} reload',len(socks)>n,want)
     x.close()
 sys.exit(1 if FAILED else 0)
