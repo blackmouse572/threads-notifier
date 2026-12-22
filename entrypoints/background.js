@@ -27,6 +27,19 @@ export default defineBackground(() => {
   });
   chrome.runtime.onStartup.addListener(() => chrome.alarms.create('tick', { periodInMinutes: 1 }));
 
+  // Icon trên thanh công cụ: chấm đỏ khi Tin chờ + Đã ẩn (tổng số đang chờ, như popup) > 0, chấm tím khi không còn ai chờ.
+  // Mục chưa từng mở (at = 0) chưa có số, tính là 0.
+  let iconRed = null;
+  async function updateIcon(box) {
+    const n = Object.values(box).reduce((t, b) => t + (b.at ? b.ids.length : 0), 0);
+    if ((n > 0) === iconRed) return;
+    iconRed = n > 0;
+    const set = iconRed ? 'icon-red-' : 'icon-';
+    await chrome.action.setIcon({ path: { 16: set + '16.png', 32: set + '32.png', 48: set + '48.png' } }).catch(() => {});
+  }
+  // Service worker vừa chạy (mở máy, cài, tải lại): vẽ lại icon theo số đã lưu
+  load().then((s) => updateIcon(s.box));
+
   const notify = (id, title, message, contextMessage) =>
     chrome.notifications.create(id, { type: 'basic', iconUrl: 'icon.png', title, message, priority: 2, ...(contextMessage && { contextMessage }) });
   const hiddenCount = (n) => notify('hidden', 'Threads', `Có ${n} tin nhắn mới bị Threads đưa vào Đã ẩn`);
@@ -143,6 +156,7 @@ export default defineBackground(() => {
         cd.unread = [...(cd.unread || []), { at: new Date().toLocaleTimeString('sv'), page: m.page, f, total: m.diag.folders[f], unread: m.diag.unread?.[f] || 0 }].slice(-10);
     }
     await save({ me: s.me, requests: s.requests, hidden: s.hidden, countsAt: s.countsAt, countDiag: cd, box: s.box, today });
+    await updateIcon(s.box);
     if (fresh) await badge(s.unreadBadge + fresh);
   }
 
