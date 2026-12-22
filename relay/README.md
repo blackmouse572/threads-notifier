@@ -45,7 +45,7 @@ Needs a Cloudflare account (the owner's personal one) and Node 20+. Nothing here
 6. Check: open `<URL>/vapid` (shows the public key) and `<URL>/pair` (shows "Chưa có mã ghép").
 7. Point the extension at it, then rebuild (`pnpm build` in the repo root) and reload the extension:
    - `lib/relay.js`: set `RELAY` to the URL from step 5 (no trailing slash).
-   - `wxt.config.ts`: replace the placeholder host in `host_permissions` (`https://threads-notifier-relay.CHANGE-ME.workers.dev/*`) with `<URL>/*`.
+   - `wxt.config.ts`: replace the placeholder host in `host_permissions` (`https://threads-notifier-relay.change-me.workers.dev/*`) with `<URL>/*`.
 8. Pair: extension popup › Cài đặt › Gửi về điện thoại › "Ghép điện thoại", scan the QR code with the phone.
    On iPhone: open in Safari, Share › Thêm vào MH chính, open "Báo tin" from the Home Screen, press "Bật thông báo" (iOS 16.4+).
 

@@ -2,13 +2,17 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { flushSync } from 'react-dom';
 import { Button, Card, Chip, Description, Input, Label, ListBox, Select, Separator, Switch, TextField } from '@heroui/react';
 import { Check, Gear, TriangleExclamation, Xmark } from '@gravity-ui/icons';
+import { encode } from 'uqr';
 import DevTools from './DevTools';
+import { RELAY, pairLink } from '../../lib/relay.js';
 
 const INBOX = 'https://www.threads.com/messages';
 
 type Notify = { requests: boolean; hidden: boolean; hiddenNames: boolean; desktop: boolean };
 // Bot Telegram riêng của chủ shop. Token chỉ dùng để gọi Bot API, không đưa vào chẩn đoán.
 type Tg = { token: string; bot: string; chatId: number | null; on: boolean };
+// Điện thoại qua relay (Web Push). secret chỉ dùng cho QR và gọi relay, không đưa vào chẩn đoán.
+type Push = { id: string; secret: string; on: boolean; phone: { p256dh: string; auth: string } | null; gone?: boolean; at: number };
 type Stored = {
   me: string | null;
   stats: Record<string, number>;
@@ -24,6 +28,9 @@ type Stored = {
   tg: Tg | null;
   tgPair: { code: string; until: number } | null; // đang chờ bấm Start trong bot
   tgErr: { text: string; at: number } | null; // lỗi gửi Telegram gần nhất
+  push: Push | null;
+  pushErr: { text: string; at: number } | null; // lỗi gửi lên điện thoại gần nhất
+  relayApi: string; // địa chỉ relay (test trỏ vào relay giả)
 };
 const EVERY = [3, 5, 10, 15, 30]; // các mức chọn được; không cho dưới 3 phút để khỏi tải lại dồn dập
 const DEF: Stored = {
@@ -41,6 +48,9 @@ const DEF: Stored = {
   tg: null,
   tgPair: null,
   tgErr: null,
+  push: null,
+  pushErr: null,
+  relayApi: RELAY,
 };
 
 // Thiết kế: https://doop.design/c/pi4EMFDpxF (Popup · Đang canh / Bị đăng xuất / Cài đặt)
@@ -299,10 +309,11 @@ function Settings({ s, setNotify, setMinutes }: { s: Stored; setNotify: (k: keyo
     setSent(true);
   };
   const copyDiag = async () => {
-    // Chỉ có số đếm và tên trường, không có ID, tên người hay nội dung
+    // Chỉ có số đếm và tên trường, không có ID, tên người hay nội dung.
+    // Điện thoại: chỉ đã ghép / đang bật, không có id, secret hay khoá của điện thoại
     await navigator.clipboard.writeText(
       // Telegram: chỉ cho biết đã kết nối / đang bật, không có token, tên bot hay chat id
-      JSON.stringify({ v: browser.runtime.getManifest().version, meKnown: !!s.me, notify: s.notify, tg: { paired: !!s.tg?.chatId, on: !!s.tg?.on }, counts: { requests: s.requests, hidden: s.hidden, pending: s.box.PENDING.ids.length, spam: s.box.SPAM.ids.length }, countDiag: s.countDiag, stats: s.stats, samples: s.samples }, null, 1),
+      JSON.stringify({ v: browser.runtime.getManifest().version, meKnown: !!s.me, notify: s.notify, tg: { paired: !!s.tg?.chatId, on: !!s.tg?.on }, push: { paired: !!s.push?.phone, on: !!s.push?.on }, counts: { requests: s.requests, hidden: s.hidden, pending: s.box.PENDING.ids.length, spam: s.box.SPAM.ids.length }, countDiag: s.countDiag, stats: s.stats, samples: s.samples }, null, 1),
     );
     setCopied(true);
   };
@@ -333,7 +344,11 @@ function Settings({ s, setNotify, setMinutes }: { s: Stored; setNotify: (k: keyo
           <Row label="Trên máy tính" detail="Thông báo góc màn hình" on={s.notify.desktop} set={(v) => setNotify('desktop', v)} />
         </Card>
       </section>
-      <Telegram s={s} />
+      <section className="flex flex-col gap-1.5">
+        <h2 className="px-1 text-xs font-medium text-muted">Gửi về điện thoại</h2>
+        <Phone s={s} />
+        <Telegram s={s} />
+      </section>
       <section className="flex flex-col gap-1.5">
         <h2 className="px-1 text-xs font-medium text-muted">Tải lại tab Threads</h2>
         <Card className="gap-0 overflow-hidden p-0">
@@ -404,46 +419,135 @@ function Telegram({ s }: { s: Stored }) {
   const setOn = (on: boolean) => void browser.storage.local.set({ tg: { ...s.tg!, on } });
 
   return (
-    <section className="flex flex-col gap-1.5">
-      <h2 className="px-1 text-xs font-medium text-muted">Gửi về điện thoại</h2>
-      <Card className="gap-0 overflow-hidden p-0">
-        {paired ? (
-          <>
-            <Row label="Telegram" detail={'@' + s.tg!.bot} on={s.tg!.on} set={setOn} />
-            <Separator className="mx-4 w-auto" />
-            <div className="flex flex-col gap-2 px-4 py-3">
-              <div className="flex gap-2">
-                <Button size="sm" variant="tertiary" className="flex-1" onPress={test}><SwapText text={sent ? 'Đã gửi, xem Telegram' : 'Gửi thử'} /></Button>
-                <Button size="sm" variant="ghost" onPress={unlink}>Ngắt kết nối</Button>
-              </div>
-              {s.tgErr && (
-                <p id="tg-err" className="text-xs text-danger">
-                  Lỗi gửi lúc {new Date(s.tgErr.at).toLocaleTimeString('vi', { hour: '2-digit', minute: '2-digit' })}: {s.tgErr.text}
-                </p>
-              )}
-            </div>
-          </>
-        ) : pairing ? (
+    <Card className="gap-0 overflow-hidden p-0">
+      {paired ? (
+        <>
+          <Row label="Telegram" detail={'@' + s.tg!.bot} on={s.tg!.on} set={setOn} />
+          <Separator className="mx-4 w-auto" />
           <div className="flex flex-col gap-2 px-4 py-3">
-            <Button fullWidth onPress={() => void browser.tabs.create({ url: link })}>Mở bot trên Telegram</Button>
-            <Description id="tg-hint">Bấm Start trong Telegram. Trang này sẽ tự cập nhật.</Description>
-            {s.tgErr && <p className="text-xs text-danger">{s.tgErr.text}</p>}
-            <Button size="sm" variant="ghost" className="self-center" onPress={unlink}>Huỷ</Button>
-          </div>
-        ) : (
-          <div className="flex flex-col gap-2 px-4 py-3">
-            <Description>Tạo bot với @BotFather trên Telegram, dán mã bot vào đây</Description>
             <div className="flex gap-2">
-              <TextField aria-label="Mã bot Telegram" value={token} onChange={setToken} isInvalid={!!err} className="min-w-0 flex-1">
-                <Input id="tg-token" variant="secondary" placeholder="123456:ABC..." autoComplete="off" spellCheck={false} />
-              </TextField>
-              <Button onPress={connect} isPending={busy} isDisabled={!token.trim()}>Kết nối</Button>
+              <Button size="sm" variant="tertiary" className="flex-1" onPress={test}><SwapText text={sent ? 'Đã gửi, xem Telegram' : 'Gửi thử'} /></Button>
+              <Button size="sm" variant="ghost" onPress={unlink}>Ngắt kết nối</Button>
             </div>
-            {err && <p id="tg-err" className="text-xs text-danger">{err}</p>}
+            {s.tgErr && (
+              <p id="tg-err" className="text-xs text-danger">
+                Lỗi gửi lúc {new Date(s.tgErr.at).toLocaleTimeString('vi', { hour: '2-digit', minute: '2-digit' })}: {s.tgErr.text}
+              </p>
+            )}
           </div>
-        )}
-      </Card>
-    </section>
+        </>
+      ) : pairing ? (
+        <div className="flex flex-col gap-2 px-4 py-3">
+          <Button fullWidth onPress={() => void browser.tabs.create({ url: link })}>Mở bot trên Telegram</Button>
+          <Description id="tg-hint">Bấm Start trong Telegram. Trang này sẽ tự cập nhật.</Description>
+          {s.tgErr && <p className="text-xs text-danger">{s.tgErr.text}</p>}
+          <Button size="sm" variant="ghost" className="self-center" onPress={unlink}>Huỷ</Button>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-2 px-4 py-3">
+          <span className="flex flex-col">
+            <span className="text-sm font-medium">Telegram</span>
+            <Description>Tạo bot với @BotFather trên Telegram, dán mã bot vào đây</Description>
+          </span>
+          <div className="flex gap-2">
+            <TextField aria-label="Mã bot Telegram" value={token} onChange={setToken} isInvalid={!!err} className="min-w-0 flex-1">
+              <Input id="tg-token" variant="secondary" placeholder="123456:ABC..." autoComplete="off" spellCheck={false} />
+            </TextField>
+            <Button onPress={connect} isPending={busy} isDisabled={!token.trim()}>Kết nối</Button>
+          </div>
+          {err && <p id="tg-err" className="text-xs text-danger">{err}</p>}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+const hhmm = (t: number) => new Date(t).toLocaleTimeString('vi', { hour: '2-digit', minute: '2-digit' });
+
+// Thông báo đẩy lên điện thoại qua relay. Bốn trạng thái: chưa ghép → chờ quét QR → đã ghép (công tắc, gửi thử, ngắt) → điện thoại đã ngắt.
+// Mọi lệnh gọi qua nền; khoá điện thoại tới thì storage.onChanged cập nhật giao diện.
+function Phone({ s }: { s: Stored }) {
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState(false);
+  const ask = (m: Record<string, unknown>) => browser.runtime.sendMessage(m) as Promise<{ error?: string } | undefined>;
+  const p = s.push;
+  const paired = !!p?.phone;
+  const waiting = !!p?.id && !p.phone && !p.gone;
+
+  // Đang chờ điện thoại quét QR: hỏi nền mỗi 3 giây. Popup đóng thì nhịp 1 phút ở nền hỏi tiếp (trong 30 phút).
+  useEffect(() => {
+    if (!waiting) return;
+    void ask({ kind: 'pushPoll' });
+    const t = setInterval(() => void ask({ kind: 'pushPoll' }), 3000);
+    return () => clearInterval(t);
+  }, [waiting]);
+
+  const pair = async () => {
+    setBusy(true);
+    setErr('');
+    const r = await ask({ kind: 'pushPair' });
+    setBusy(false);
+    if (r?.error) setErr(r.error);
+  };
+  const test = async () => setSent(!(await ask({ kind: 'pushTest' }))?.error);
+  const unlink = () => void ask({ kind: 'pushUnlink' });
+  const lastErr = s.pushErr && (
+    <p id="push-err" className="text-xs text-danger">
+      Lỗi gửi lúc {hhmm(s.pushErr.at)}: {s.pushErr.text}
+    </p>
+  );
+
+  return (
+    <Card className="gap-0 overflow-hidden p-0">
+      {paired ? (
+        <>
+          <Row label="Điện thoại" detail="Thông báo đẩy" on={p!.on} set={(on) => void ask({ kind: 'pushSetOn', on })} />
+          <Separator className="mx-4 w-auto" />
+          <div className="flex flex-col gap-2 px-4 py-3">
+            <div className="flex gap-2">
+              <Button size="sm" variant="tertiary" className="flex-1" onPress={test}><SwapText text={sent ? 'Đã gửi' : 'Gửi thử'} /></Button>
+              <Button size="sm" variant="ghost" onPress={unlink}>Ngắt kết nối</Button>
+            </div>
+            {lastErr}
+          </div>
+        </>
+      ) : waiting ? (
+        <div className="flex flex-col items-center gap-2 px-4 py-3 text-center">
+          <span className="self-start text-sm font-medium">Điện thoại (thông báo đẩy)</span>
+          <Qr text={pairLink(s.relayApi || RELAY, p!)} />
+          <Description id="push-hint" className="text-balance">
+            Quét mã bằng camera điện thoại, mở trang và bấm Bật thông báo. iPhone: mở bằng Safari, Chia sẻ › Thêm vào MH chính.
+          </Description>
+          {s.pushErr && <p id="push-err" className="text-xs text-danger">{s.pushErr.text}</p>}
+          <Button size="sm" variant="ghost" onPress={unlink}>Huỷ</Button>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-2 px-4 py-3">
+          <span className="flex flex-col">
+            <span className="text-sm font-medium">Điện thoại (thông báo đẩy)</span>
+            <Description>
+              {p?.gone ? 'Điện thoại đã ngắt kết nối. Ghép lại để nhận thông báo.' : 'Báo thẳng lên màn hình khoá, kể cả khi máy tính ngừng canh. Nội dung được mã hoá.'}
+            </Description>
+          </span>
+          <Button fullWidth onPress={pair} isPending={busy}>{p?.gone ? 'Ghép lại' : 'Ghép điện thoại'}</Button>
+          {err ? <p id="push-err" className="text-xs text-danger">{err}</p> : !p?.gone && s.pushErr && <p id="push-err" className="text-xs text-danger">{s.pushErr.text}</p>}
+          {p?.gone && <Button size="sm" variant="ghost" className="self-center" onPress={unlink}>Bỏ</Button>}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+// Mã QR vẽ ngay trong popup (thư viện uqr), không gọi dịch vụ QR bên ngoài: link có secret ghép cặp.
+function Qr({ text }: { text: string }) {
+  const { data, size } = encode(text, { ecc: 'M', border: 2 });
+  let d = '';
+  data.forEach((row, y) => row.forEach((on, x) => { if (on) d += `M${x} ${y}h1v1h-1z`; }));
+  return (
+    <svg id="push-qr" role="img" aria-label="Mã QR ghép điện thoại" viewBox={`0 0 ${size} ${size}`} className="size-48 rounded-lg bg-white p-1" shapeRendering="crispEdges">
+      <path d={d} fill="#18181b" />
+    </svg>
   );
 }
 

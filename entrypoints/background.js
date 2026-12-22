@@ -1,4 +1,6 @@
 import { tgCall, esc, TG_API } from '../lib/telegram.js';
+import { encrypt } from '../lib/webpush.js';
+import { RELAY, relayCall, newPair } from '../lib/relay.js';
 
 export default defineBackground(() => {
   const INBOX = 'https://www.threads.com/messages';
@@ -18,7 +20,13 @@ export default defineBackground(() => {
     // Telegram (bot riêng của chủ shop): tg = { token, bot, chatId, on }. Token chỉ nằm ở storage.local, không vào chẩn đoán.
     // tgPair = { code, until, offset }: đang chờ /start <code> trong bot. tgErr = { text, at }: lỗi gửi gần nhất, không có nội dung tin.
     // tgApi: địa chỉ Bot API, test trỏ vào máy chủ giả.
-    tg: null, tgPair: null, tgErr: null, tgApi: TG_API };
+    tg: null, tgPair: null, tgErr: null, tgApi: TG_API,
+    // Điện thoại qua relay (Web Push): push = { id, secret, on, phone: { p256dh, auth } | null, gone, at }.
+    // id + secret: mã ghép (secret chỉ ở đây và trong QR, relay chỉ giữ hash). phone: khoá công khai của điện thoại để mã hoá.
+    // gone: điện thoại đã ngắt (dịch vụ push trả 404/410, hoặc ngắt từ điện thoại). at: lúc tạo mã ghép.
+    // pushErr = { text, at }: lỗi gửi gần nhất, không có nội dung tin. beatAt: lần cuối báo "máy còn chạy" thành công.
+    // relayApi: địa chỉ relay, test trỏ vào relay giả.
+    push: null, pushErr: null, beatAt: 0, relayApi: RELAY };
   // Bản cũ lưu notify / today chưa có trường hidden: trộn với mặc định để Đã ẩn mặc định được báo
   const load = async () => { const s = await chrome.storage.local.get(DEF); s.notify = { ...DEF.notify, ...s.notify }; return s; };
   const save = (o) => chrome.storage.local.set(o);
@@ -51,12 +59,17 @@ export default defineBackground(() => {
   // Trang mở khi bấm thông báo (và nút "Mở trên Threads" trong Telegram). hidden:<thread_fbid> mở thẳng cuộc chat đó
   const urlFor = (id) => id.startsWith('hidden:') ? INBOX + '/t/' + id.slice(7) : id === 'requests' ? INBOX + '/requests' : id === 'hidden' ? INBOX + '/hidden' : INBOX;
 
-  // Mọi lần báo đi qua đây: hiện góc màn hình (nếu notify.desktop) và gửi Telegram (nếu tg.on và đã kết nối).
-  // html = nội dung tin Telegram (đã thoát chữ người dùng). Telegram chạy ở hàng đợi riêng, không await:
-  // mạng chậm hay lỗi không làm trễ thông báo trên máy hay phần còn lại của onData.
+  // Nhãn trên thông báo điện thoại
+  const labelFor = (id) => id === 'requests' ? 'Tin chờ' : id.startsWith('hidden') ? 'Đã ẩn' : '';
+
+  // Mọi lần báo đi qua đây: hiện góc màn hình (nếu notify.desktop), gửi Telegram (nếu tg.on và đã kết nối)
+  // và đẩy lên điện thoại (nếu push.on và đã ghép). html = nội dung tin Telegram (đã thoát chữ người dùng).
+  // Telegram và điện thoại chạy ở hàng đợi riêng, không await: mạng chậm hay lỗi không làm trễ thông báo trên máy
+  // hay phần còn lại của onData.
   async function notify(id, title, message, contextMessage, html) {
-    const { notify: n, tg } = await load();
+    const { notify: n, tg, push } = await load();
     if (html && tg?.on && tg.chatId) tgSend(tg, html, urlFor(id));
+    if (push?.on && push.phone) pushSend({ t: title, b: message, l: labelFor(id), u: urlFor(id), tag: id });
     if (n.desktop) await chrome.notifications.create(id, { type: 'basic', iconUrl: 'icon.png', title, message, priority: 2, ...(contextMessage && { contextMessage }) });
   }
   const hiddenCount = (n) => notify('hidden', 'Threads', `Có ${n} tin nhắn mới bị Threads đưa vào Đã ẩn`, '', `🔒 <b>Đã ẩn</b>: có ${n} tin nhắn mới`);
@@ -128,6 +141,116 @@ export default defineBackground(() => {
     return { ok: true };
   }
   const tgUnlink = async () => { await chrome.storage.local.remove(['tg', 'tgPair', 'tgErr']); return { ok: true }; };
+
+  // ---- Điện thoại (Web Push qua relay) ----
+  // Nội dung được mã hoá ở đây bằng p256dh / auth của điện thoại (lib/webpush.js), relay chỉ chuyển tiếp bản mã.
+  // Hàng đợi riêng (pushQ), không await từ notify(). Lỗi ghi vào pushErr (không có nội dung), lần gửi được sau thì xoá.
+  let pushQ = Promise.resolve(), pushCmdQ = Promise.resolve();
+  const onPush = (fn) => { const r = pushCmdQ.then(() => fn()); pushCmdQ = r.catch((e) => console.error(e)); return r; };
+  const relay = async () => (await load()).relayApi || RELAY;
+  const pushFail = (text) => save({ pushErr: { text: String(text).slice(0, 200), at: Date.now() } });
+  const GONE = 'Điện thoại đã ngắt kết nối. Ghép lại để nhận thông báo.';
+  // Điện thoại không còn nhận được (gỡ quyền, xoá trang, bấm Ngắt trên điện thoại): giữ id để còn xoá trên relay, bỏ khoá điện thoại
+  async function phoneGone() {
+    const { push } = await load();
+    if (push) await save({ push: { ...push, phone: null, gone: true } });
+    await pushFail(GONE);
+  }
+  // Mã hoá rồi gửi một tin. Trả null nếu gửi được, hoặc lời báo lỗi.
+  async function pushOne(msg) {
+    const { push } = await load();
+    if (!push?.phone) return 'Chưa ghép điện thoại';
+    const m = { ...msg, b: String(msg.b || '').slice(0, 1000), t: String(msg.t || '').slice(0, 200) };
+    let r;
+    try { r = await relayCall(await relay(), push, 'POST', '/push', await encrypt(JSON.stringify(m), push.phone.p256dh, push.phone.auth)); }
+    catch (e) { return e.message; }
+    if (r.ok) return null;
+    if (r.status === 410 || r.status === 404 || r.status === 403 || r.status === 409) { await phoneGone(); return GONE; }
+    return `Relay lỗi HTTP ${r.status}`;
+  }
+  function pushSend(msg) {
+    pushQ = pushQ.then(async () => {
+      const e = await pushOne(msg);
+      if (e) { if (e !== GONE) await pushFail(e); }
+      else if ((await load()).pushErr) await save({ pushErr: null });
+    }).catch((e) => console.error(e));
+    return pushQ;
+  }
+
+  // Ghép, bước 1: tạo id + secret, đăng ký với relay. Popup vẽ QR tới <relay>/pair#id.secret. Mã cũ (nếu có) bị xoá trên relay.
+  async function pushPair() {
+    const base = await relay(), { push: old } = await load();
+    if (old?.id) await relayCall(base, old, 'DELETE').catch(() => {});
+    const p = newPair();
+    let r;
+    try { r = await relayCall(base, p, 'POST'); } catch (e) { return { error: e.message }; }
+    if (!r.ok) return { error: `Relay lỗi HTTP ${r.status}` };
+    await save({ push: { ...p, on: true, phone: null, gone: false, at: Date.now() }, pushErr: null, beatAt: 0 });
+    return { ok: true };
+  }
+  // Ghép, bước 2: hỏi relay điện thoại đã bật thông báo chưa. Popup hỏi mỗi 3 giây khi đang mở, nhịp 1 phút hỏi tiếp trong 30 phút.
+  // Có khoá điện thoại thì gửi tin xác nhận và bắt đầu báo "máy còn chạy".
+  async function pushPoll() {
+    const { push } = await load();
+    if (!push?.id || push.phone || push.gone) return;
+    let r;
+    try { r = await relayCall(await relay(), push, 'GET'); } catch (e) { return pushFail(e.message); }
+    if (r.status === 404 || r.status === 403) return save({ push: null, pushErr: { text: 'Mã ghép đã hết hiệu lực. Bấm Ghép điện thoại lại.', at: Date.now() } });
+    if (!r.ok || !r.json?.phone) return;
+    const { p256dh, auth } = r.json.phone;
+    await save({ push: { ...push, phone: { p256dh, auth } }, pushErr: null });
+    const e = await pushOne({ t: 'Đã ghép với máy tính', b: 'Tin mới ở Tin chờ / Đã ẩn sẽ hiện ở đây.', l: '', u: '', tag: 'paired' });
+    if (e && e !== GONE) await pushFail(e);
+    await beat();
+  }
+  async function pushTest() {
+    const e = await pushOne({ t: 'Gửi thử từ Báo tin Threads', b: 'Thông báo trên điện thoại hoạt động bình thường', l: '', u: '', tag: 'test' });
+    if (e) { if (e !== GONE) await pushFail(e); return { error: e }; }
+    await save({ pushErr: null });
+    return { ok: true };
+  }
+  async function pushUnlink() {
+    const { push } = await load();
+    if (push?.id) await relayCall(await relay(), push, 'DELETE').catch(() => {}); // relay xoá sạch; lỗi mạng thì vẫn quên ở máy này
+    await chrome.storage.local.remove(['push', 'pushErr', 'beatAt']);
+    return { ok: true };
+  }
+  // Công tắc điện thoại: tắt thì relay cũng thôi canh "máy ngừng" (không báo máy ngừng khi chủ quán đã tắt)
+  async function pushSetOn(on) {
+    const { push } = await load();
+    if (!push) return { error: 'Chưa ghép điện thoại' };
+    await save({ push: { ...push, on: !!on } });
+    await beat();
+    return { ok: true };
+  }
+
+  // Giờ:phút (kèm ngày/tháng nếu khác hôm nay), theo giờ máy
+  const hm = (t) => {
+    const d = new Date(t), s = d.toLocaleTimeString('vi', { hour: '2-digit', minute: '2-digit' });
+    return d.toDateString() === new Date().toDateString() ? s : `${s} ${d.toLocaleDateString('vi', { day: '2-digit', month: '2-digit' })}`;
+  };
+  // Báo relay "máy còn chạy" (mỗi 5 phút, theo nhịp tick). Relay quá 10 phút không thấy thì tự báo điện thoại "Máy canh tin đã ngừng".
+  // Relay trả down = lần beat cuối trước lần ngừng đó: máy chạy lại thì báo "chạy lại" lên điện thoại và Telegram.
+  async function beat() {
+    const { push } = await load();
+    if (!push?.phone) return;
+    let r;
+    try { r = await relayCall(await relay(), push, 'POST', '/beat', { watch: !!push.on }); } catch { return; } // lỗi mạng: phút sau thử lại
+    if (r.status === 404 || r.status === 403 || (r.ok && !r.json?.phone)) return phoneGone();
+    if (!r.ok) return;
+    await save({ beatAt: Date.now() });
+    if (r.json.down) await resumed(r.json.down, Date.now());
+  }
+  async function resumed(from, to) {
+    const { tg, push } = await load();
+    const text = `Máy canh tin chạy lại (ngừng từ ${hm(from)} đến ${hm(to)})`;
+    if (push?.on && push.phone) pushSend({ t: 'Máy canh tin chạy lại', b: `Đã ngừng từ ${hm(from)} đến ${hm(to)}`, l: '', u: '', tag: 'watchdog' });
+    // Relay không có token Telegram nên không báo được "đã ngừng" qua Telegram lúc đó: gửi bù cả hai tin bây giờ
+    if (tg?.on && tg.chatId) {
+      tgSend(tg, `⚠️ Máy canh tin đã ngừng (không có tín hiệu từ ${hm(from)})`);
+      tgSend(tg, `✅ ${esc(text)}`);
+    }
+  }
 
   // Đã ẩn: hộp thư chỉ cho biết số chưa xem. Khi số này tăng, mở trang Đã ẩn trong một tab nền (không đụng tab canh tin),
   // để hook đọc danh sách trang tự tải, rồi đóng tab và báo từng cuộc chat có tin mới: tên người gửi + nội dung.
@@ -251,6 +374,7 @@ export default defineBackground(() => {
   // Lệnh Telegram chỉ nhận từ trang của extension (popup), không từ content script trong tab Threads.
   // Xét theo địa chỉ trang gửi, vì popup mở thành tab (vd. trong test) cũng có sender.tab.
   const TG = { tgSetToken: (m) => tgSetToken(m.token), tgPoll: () => tgPoll().then(() => ({ ok: true })), tgTest, tgUnlink };
+  const PUSH = { pushPair, pushPoll: () => pushPoll().then(() => ({ ok: true })), pushTest, pushUnlink, pushSetOn: (m) => pushSetOn(m.on) };
   const ours = (sender) => sender.url?.startsWith(chrome.runtime.getURL(''));
   chrome.runtime.onMessage.addListener((m, sender, reply) => {
     if (sender.id !== chrome.runtime.id) return;
@@ -258,6 +382,10 @@ export default defineBackground(() => {
     if (TG[m.kind] && ours(sender)) {
       onPair(() => TG[m.kind](m)).then(reply, (e) => reply({ error: String(e.message || e) }));
       return true; // trả lời sau (bất đồng bộ)
+    }
+    if (PUSH[m.kind] && ours(sender)) {
+      onPush(() => PUSH[m.kind](m)).then(reply, (e) => reply({ error: String(e.message || e) }));
+      return true;
     }
     if (!sender.tab) return;
     if (m.kind === 'hello') return void chrome.tabs.update(sender.tab.id, { autoDiscardable: false }).catch(() => {});
@@ -279,6 +407,10 @@ export default defineBackground(() => {
     await getPeek(); // service worker vừa khởi động lại: hẹn lại giờ đóng tab đọc Đã ẩn còn sót
     const s = await load();
     if (s.tgPair) onPair(tgPoll); // đang chờ /start trong Telegram: đọc tiếp kể cả khi popup đã đóng (không chờ ở đây)
+    // Điện thoại: đang chờ quét QR (trong 30 phút) thì hỏi relay; đã ghép thì báo "máy còn chạy" mỗi 5 phút. Không chờ ở đây.
+    const p = s.push;
+    if (p?.id && !p.phone && !p.gone && Date.now() - p.at < 30 * 60000) onPush(pushPoll);
+    if (p?.phone && Date.now() - s.beatAt >= 5 * 60000 - 5000) onPush(beat);
     if (!s.minutes) return;
     const every = s.minutes;
     if (Date.now() - s.lastRefresh < every * 60000 - 5000) return;
