@@ -16,12 +16,10 @@
 import { DurableObject } from 'cloudflare:workers';
 import { b64u, unb64u, encrypt } from '../../lib/webpush.js';
 import { vapidAuth } from './vapid';
+import { WATCH_MS, DOWN_NOTICE } from './constants';
 
-export const WATCH_MS = 10 * 60_000; // quá 10 phút không có beat thì báo máy ngừng
 const MAX_PUSH = 4096; // giới hạn thân tin của dịch vụ push (RFC 8030 / 8291)
 const TTL = 24 * 3600; // dịch vụ push giữ tin tối đa 1 ngày nếu điện thoại đang tắt
-// Tin cố định relay tự mã hoá khi máy tính im lặng quá 10 phút. Không có dữ liệu nào của quán.
-export const DOWN_NOTICE = { t: 'Máy canh tin đã ngừng', b: 'Hơn 10 phút không nhận được tín hiệu từ máy tính. Kiểm tra máy, trình duyệt và tab Threads.', l: '', u: '', tag: 'watchdog' };
 
 type Sub = { endpoint: string; p256dh: string; auth: string };
 type Res = { status: number; body?: unknown };

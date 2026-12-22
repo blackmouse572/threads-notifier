@@ -2,7 +2,7 @@ import { env, exports } from 'cloudflare:workers';
 import { runInDurableObject, runDurableObjectAlarm } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { b64u, unb64u, encrypt, rawToJwk } from '../../lib/webpush.js';
-import { WATCH_MS, DOWN_NOTICE } from '../src/index';
+import { WATCH_MS, DOWN_NOTICE } from '../src/constants';
 
 const rand = (n: number) => b64u(crypto.getRandomValues(new Uint8Array(n)));
 const BASE = 'https://relay.test';
