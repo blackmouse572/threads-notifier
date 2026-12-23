@@ -118,8 +118,9 @@ Inbox messages are still parsed (diagnostics, `me`), but never notified. Updatin
 
 Alerts can also go to the owner's phone as Web Push notifications, through a small relay we run on Cloudflare (`relay/`, a separate
 Wrangler project: Worker + one Durable Object per computer–phone pair, plus the phone pairing page as static assets).
-**The relay is not deployed yet**: `RELAY` in `lib/relay.js` and the matching `host_permissions` entry in `wxt.config.ts` are placeholders
-(`https://threads-notifier-relay.change-me.workers.dev`). Deploy steps for the owner: `relay/README.md`.
+Deployed 2026-12-23 on the owner's personal Cloudflare account at `https://threads-notifier-relay.ngocvlqt1995.workers.dev`
+(`RELAY` in `lib/relay.js` and the matching `host_permissions` entry in `wxt.config.ts`). Redeploy / key steps: `relay/README.md`.
+Push contact (`VAPID_SUBJECT`) is `https://ecbot.dev`. Changing the VAPID keys disconnects every paired phone.
 
 How it works:
 - Pairing: popup ⚙ › "Gửi về điện thoại" › "Ghép điện thoại". The extension makes a random `id` (16 bytes) and `secret` (32 bytes), registers

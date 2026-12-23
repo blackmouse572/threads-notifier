@@ -1,4 +1,4 @@
-// Relay Web Push cho "Báo tin Threads". Cách deploy: xem README.md (chưa deploy lần nào).
+// Relay Web Push cho "Báo tin Threads". Cách deploy: xem README.md (đã deploy 2026-12-23 lên tài khoản cá nhân).
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "threads-notifier-relay",
@@ -31,6 +31,6 @@
 
   // VAPID_SUBJECT: địa chỉ liên hệ gửi cho dịch vụ push (mailto: hoặc https:). Không phải bí mật.
   // VAPID_PUBLIC / VAPID_PRIVATE là secret: đặt bằng `wrangler secret put`, xem README.md. Khi chạy local: relay/.dev.vars (không commit).
-  "vars": { "VAPID_SUBJECT": "mailto:CHANGE-ME@example.com" },
+  "vars": { "VAPID_SUBJECT": "https://ecbot.dev" },
   "secrets": { "required": ["VAPID_PUBLIC", "VAPID_PRIVATE"] }
 }

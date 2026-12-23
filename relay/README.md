@@ -1,7 +1,7 @@
 # Relay Web Push (Cloudflare Worker + Durable Object)
 
 Relays the extension's encrypted alerts to the owner's phone, serves the phone pairing page (a small PWA), and alerts the phone when the
-computer stops sending its 5-minute heartbeat. **It has not been deployed yet.** See "How it works" in `../HANDOFF.md` (section "Relay & điện thoại").
+computer stops sending its 5-minute heartbeat. Deployed at `https://threads-notifier-relay.ngocvlqt1995.workers.dev` (owner's personal account). See "How it works" in `../HANDOFF.md` (section "Relay & điện thoại").
 
 - `src/index.ts`: Worker routes and the `Pairing` Durable Object (one per computer–phone pair).
 - `src/vapid.ts`: VAPID JWT (RFC 8292, ES256).
@@ -30,7 +30,8 @@ The compatibility date is pinned to the newest date the installed `workerd` supp
 
 Needs a Cloudflare account (the owner's personal one) and Node 20+. Nothing here has been run against a real account.
 
-1. Log in: `cd relay && pnpm install && npx wrangler login`.
+1. Log in: `cd relay && pnpm install && npx wrangler login`. The login sees several accounts: set
+   `CLOUDFLARE_ACCOUNT_ID` to the personal one before every command.
 2. Contact address for push services: edit `VAPID_SUBJECT` in `wrangler.jsonc` (`mailto:you@example.com` or an `https://` URL).
    It is sent to Google / Apple / Mozilla in every push. Not secret.
 3. Generate the VAPID keys **on your own computer**: `node scripts/vapid.mjs`. Keep the private key out of git and chat.
@@ -45,7 +46,7 @@ Needs a Cloudflare account (the owner's personal one) and Node 20+. Nothing here
 6. Check: open `<URL>/vapid` (shows the public key) and `<URL>/pair` (shows "Chưa có mã ghép").
 7. Point the extension at it, then rebuild (`pnpm build` in the repo root) and reload the extension:
    - `lib/relay.js`: set `RELAY` to the URL from step 5 (no trailing slash).
-   - `wxt.config.ts`: replace the placeholder host in `host_permissions` (`https://threads-notifier-relay.change-me.workers.dev/*`) with `<URL>/*`.
+   - `wxt.config.ts`: replace the placeholder host in `host_permissions` (was a placeholder; now `https://threads-notifier-relay.ngocvlqt1995.workers.dev/*`) with `<URL>/*`.
 8. Pair: extension popup › Cài đặt › Gửi về điện thoại › "Ghép điện thoại", scan the QR code with the phone.
    On iPhone: open in Safari, Share › Thêm vào MH chính, open "Báo tin" from the Home Screen, press "Bật thông báo" (iOS 16.4+).
 
