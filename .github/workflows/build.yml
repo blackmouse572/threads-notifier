@@ -34,6 +34,7 @@ jobs:
           name: extension-zips
           path: .output/*.zip
           if-no-files-found: error
+          include-hidden-files: true # .output starts with a dot
 
       # End-to-end suite: headless Chromium against a fake threads.com, fake Telegram and fake relay (all local).
       - uses: astral-sh/setup-uv@v6
